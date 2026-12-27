@@ -1,0 +1,135 @@
+config:
+  validation: true
+  warningsAsErrors: false
+
+complexity:
+  CyclomaticComplexMethod:
+    active: true
+    threshold: 35
+  LargeClass:
+    active: true
+    threshold: 900
+  LongMethod:
+    active: true
+    threshold: 140
+  LongParameterList:
+    active: true
+    functionThreshold: 20
+    constructorThreshold: 75
+    ignoreDefaultParameters: true
+    ignoreDataClasses: true
+  NestedBlockDepth:
+    active: true
+    threshold: 6
+  TooManyFunctions:
+    active: true
+    thresholdInFiles: 40
+    thresholdInClasses: 40
+    thresholdInInterfaces: 25
+    thresholdInObjects: 40
+    thresholdInEnums: 20
+    ignoreDeprecated: false
+    ignorePrivate: true
+    ignoreOverridden: true
+
+empty-blocks:
+  EmptyCatchBlock:
+    active: true
+    allowedExceptionNameRegex: '^$'
+
+exceptions:
+  SwallowedException:
+    active: true
+  TooGenericExceptionCaught:
+    active: false
+  TooGenericExceptionThrown:
+    active: false
+
+naming:
+  FunctionNaming:
+    active: true
+    ignoreAnnotated:
+      - 'Composable'
+
+style:
+  ForbiddenComment:
+    active: true
+    comments:
+      - reason: 'Forbidden TODO marker; ship complete production implementations.'
+        value: 'TODO:'
+      - reason: 'Forbidden FIXME marker; resolve defects before merging.'
+        value: 'FIXME:'
+      - reason: 'Forbidden STOPSHIP marker.'
+        value: 'STOPSHIP:'
+  MagicNumber:
+    active: true
+    excludes:
+      - '**/test/**'
+      - '**/androidTest/**'
+    ignoreNumbers:
+      - '-1'
+      - '0'
+      - '1'
+      - '2'
+      - '3'
+      - '4'
+      - '5'
+      - '6'
+      - '8'
+      - '10'
+      - '12'
+      - '16'
+      - '20'
+      - '24'
+      - '30'
+      - '32'
+      - '45'
+      - '48'
+      - '54'
+      - '56'
+      - '60'
+      - '64'
+      - '90'
+      - '100'
+      - '180'
+      - '255'
+      - '360'
+      - '1000'
+      - '1024'
+      - '0.0'
+      - '0.1'
+      - '0.2'
+      - '0.25'
+      - '0.4'
+      - '0.5'
+      - '0.6'
+      - '0.8'
+      - '1.0'
+      - '2.0'
+      - '3.0'
+      - '60.0'
+      - '100.0'
+      - '180.0'
+    ignoreHashCodeFunction: true
+    ignorePropertyDeclaration: true
+    ignoreLocalVariableDeclaration: true
+    ignoreConstantDeclaration: true
+    ignoreCompanionObjectPropertyDeclaration: true
+    ignoreAnnotation: true
+    ignoreNamedArgument: true
+    ignoreEnums: true
+    ignoreRanges: true
+    ignoreExtensionFunctions: true
+  MaxLineLength:
+    active: true
+    maxLineLength: 140
+    excludePackageStatements: true
+    excludeImportStatements: true
+    excludeCommentStatements: false
+  ReturnCount:
+    active: true
+    max: 6
+    excludeGuardClauses: true
+  ThrowsCount:
+    active: true
+    max: 6

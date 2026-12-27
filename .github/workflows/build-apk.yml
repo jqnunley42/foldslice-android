@@ -1,0 +1,200 @@
+name: Build & Publish FoldSlice APK
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions: {}
+
+jobs:
+  verify-and-build:
+    name: Verify Static Analysis, Unit Tests, Release APK & 16KB Page Alignment
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Temurin JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Generate ephemeral PKCS12 release keystore
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP}/ephemeral-release.p12"
+          EPHEMERAL_PASS="$(openssl rand -hex 24)"
+          echo "::add-mask::${EPHEMERAL_PASS}"
+          rm -f "${KEYSTORE_FILE}"
+          keytool -genkeypair \
+            -keystore "${KEYSTORE_FILE}" \
+            -storetype PKCS12 \
+            -alias foldslice-ephemeral \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass "${EPHEMERAL_PASS}" \
+            -keypass "${EPHEMERAL_PASS}" \
+            -dname "CN=FoldSlice Ephemeral CI, O=FoldSlice, C=US"
+          chmod 600 "${KEYSTORE_FILE}"
+          {
+            echo "SIGNING_KEYSTORE_PATH=${KEYSTORE_FILE}"
+            echo "SIGNING_KEYSTORE_PASSWORD=${EPHEMERAL_PASS}"
+            echo "SIGNING_KEY_ALIAS=foldslice-ephemeral"
+            echo "SIGNING_KEY_PASSWORD=${EPHEMERAL_PASS}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Run Spotless, Detekt, Lint, Unit Tests, Release Build & 16KB Alignment Gate
+        run: |
+          ./gradlew \
+            spotlessCheck \
+            detekt \
+            lintDebug \
+            testDebugUnitTest \
+            assembleRelease \
+            verify16KbPageAlignment \
+            --stacktrace
+
+      - name: Stage release APK and compute SHA-256 checksums
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/FoldSlice-1.0.0.apk
+          (
+            cd dist
+            sha256sum FoldSlice-1.0.0.apk > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Upload verified release distribution artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: foldslice-release-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Scrub ephemeral release keystore
+        if: always()
+        run: |
+          shred -u "${RUNNER_TEMP}/ephemeral-release.p12" 2>/dev/null || rm -f "${RUNNER_TEMP}/ephemeral-release.p12"
+
+  publish-release:
+    name: Re-sign (Optional) & Publish GitHub Releases
+    needs: verify-and-build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout source metadata
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Temurin JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Download verified release distribution artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: foldslice-release-dist
+          path: dist
+
+      - name: Re-sign APK with production keystore when configured
+        env:
+          PROD_KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          PROD_KEYSTORE_PASS: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          PROD_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          PROD_KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -n "${PROD_KEYSTORE_B64:-}" ]; then
+            PROD_JKS="${RUNNER_TEMP}/prod.jks"
+            printf '%s' "${PROD_KEYSTORE_B64}" | base64 --decode > "${PROD_JKS}"
+            chmod 600 "${PROD_JKS}"
+
+            if [ -x "${ANDROID_HOME}/build-tools/35.0.0/apksigner" ]; then
+              APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+            else
+              APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+            fi
+
+            "${APKSIGNER}" sign \
+              --v1-signing-enabled false \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --ks "${PROD_JKS}" \
+              --ks-pass env:PROD_KEYSTORE_PASS \
+              --ks-key-alias "${PROD_KEY_ALIAS}" \
+              --key-pass env:PROD_KEY_PASS \
+              dist/FoldSlice-1.0.0.apk
+
+            "${APKSIGNER}" verify --verbose dist/FoldSlice-1.0.0.apk
+            (
+              cd dist
+              sha256sum FoldSlice-1.0.0.apk > SHA256SUMS.txt
+              sha256sum -c SHA256SUMS.txt
+            )
+          else
+            echo "SIGNING_KEYSTORE_BASE64 not configured; retaining verified CI-signed APK."
+          fi
+
+      - name: Scrub production keystore
+        if: always()
+        run: |
+          shred -u "${RUNNER_TEMP}/prod.jks" 2>/dev/null || rm -f "${RUNNER_TEMP}/prod.jks"
+
+      - name: Publish commit-tagged and rolling latest GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${COMMIT_SHA:0:7}"
+          BUILD_TAG="build-${SHORT_SHA}"
+          NOTES="Automated FoldSlice 1.0.0 build from commit ${COMMIT_SHA} (16KB page-aligned 64-bit release APK)."
+
+          if gh release view "${BUILD_TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+            gh release upload "${BUILD_TAG}" \
+              dist/FoldSlice-1.0.0.apk \
+              dist/SHA256SUMS.txt \
+              --repo "${REPO}" \
+              --clobber
+          else
+            gh release create "${BUILD_TAG}" \
+              dist/FoldSlice-1.0.0.apk \
+              dist/SHA256SUMS.txt \
+              --repo "${REPO}" \
+              --target "${COMMIT_SHA}" \
+              --title "FoldSlice 1.0.0 (${SHORT_SHA})" \
+              --notes "${NOTES}"
+          fi
+
+          gh release delete latest --repo "${REPO}" --cleanup-tag --yes >/dev/null 2>&1 || true
+          gh release create latest \
+            dist/FoldSlice-1.0.0.apk \
+            dist/SHA256SUMS.txt \
+            --repo "${REPO}" \
+            --target "${COMMIT_SHA}" \
+            --latest \
+            --title "FoldSlice 1.0.0 (Latest)" \
+            --notes "${NOTES}"
