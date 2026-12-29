@@ -601,6 +601,70 @@ class BambuLanTransportTest {
         assertNotNull(closedError.cause)
     }
 
+    @Test
+    fun ftpsReusesControlTlsSessionAcrossPassiveDataChannelAndKeepsPinning() = runBlocking {
+        val payload = "session-reuse-payload".toByteArray(StandardCharsets.UTF_8)
+        MockFtpsServer(serverIdentity = printerIdentity, enabledProtocols = arrayOf("TLSv1.2")).use { server ->
+            val config = testConfig(ftpsPort = server.port, mqttsPort = 1, pin = printerIdentity.info.sha256Fingerprint)
+            val remotePath =
+                BambuFtpsClient().uploadFileWithResult(
+                    config = config,
+                    remoteFileName = "reuse.gcode.3mf",
+                    totalBytes = payload.size.toLong(),
+                    inputStreamProvider = { ByteArrayInputStream(payload) },
+                )
+            assertEquals("/cache/reuse.gcode.3mf", remotePath)
+            assertArrayEquals(payload, server.uploadedBytes.get())
+            val controlId = server.lastControlSessionId.get()
+            val dataId = server.lastDataSessionId.get()
+            assertNotNull("Expected control TLS session ID", controlId)
+            assertNotNull("Expected data TLS session ID", dataId)
+            val controlHex = controlId!!.joinToString("") { "%02x".format(it) }
+            val dataHex = dataId!!.joinToString("") { "%02x".format(it) }
+            assertTrue(
+                "Expected passive FTPS data channel to reuse control TLS 1.2 session ID " +
+                    "(control=$controlHex@${server.lastControlSessionCreationTime.get()}, " +
+                    "data=$dataHex@${server.lastDataSessionCreationTime.get()})",
+                controlId.contentEquals(dataId),
+            )
+            assertEquals(server.lastControlSessionCreationTime.get(), server.lastDataSessionCreationTime.get())
+        }
+    }
+
+    @Test
+    fun mqttsSendsPingReqEvenUnderContinuousTelemetryFasterThanPingInterval() = runBlocking {
+        val fastReport = """{"print":{"gcode_state":"RUNNING","mc_percent":50,"layer_num":10}}"""
+        val reports = List(12) { fastReport }
+        MockMqttsBroker(
+            identity = printerIdentity,
+            reportPayloadsOnPushAll = reports,
+            reportQos = 0,
+            respondToPing = true,
+        ).use { broker ->
+            val config = testConfig(ftpsPort = 1, mqttsPort = broker.port, pin = printerIdentity.info.sha256Fingerprint)
+            val mqttClient =
+                BambuMqttClient(
+                    ioTimeoutMs = 1_500,
+                    pingIntervalMs = 80L,
+                )
+            var collected = 0
+            val job =
+                launch(Dispatchers.IO) {
+                    mqttClient.observeTelemetry(config).collect {
+                        collected += 1
+                        delay(25L) // Continuously drain packets faster than 80ms pingIntervalMs
+                    }
+                }
+            val deadline = System.currentTimeMillis() + 2_000L
+            while ((collected < 6 || broker.pingReqCount.get() == 0) && System.currentTimeMillis() < deadline) {
+                delay(20L)
+            }
+            job.cancelAndJoin()
+            assertTrue("Expected continuous telemetry frames, got $collected", collected >= 6)
+            assertTrue("Expected PINGREQ even during continuous telemetry", broker.pingReqCount.get() >= 1)
+        }
+    }
+
     private fun testConfig(
         ftpsPort: Int,
         mqttsPort: Int,

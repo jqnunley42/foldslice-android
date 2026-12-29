@@ -52,14 +52,14 @@ fun AppThemeMode.toViewportThemeMode(isSystemDark: Boolean): ViewportThemeMode =
 
 fun parseHexColor(hex: String, fallback: Color = DefaultFilamentGreen): Color {
     val cleaned = hex.trim().removePrefix("#")
-    val rgbHex =
-        when (cleaned.length) {
-            RGB_HEX_LENGTH -> cleaned
-            else -> return fallback
-        }
-    val parsed = rgbHex.toLongOrNull(HEX_BASE) ?: return fallback
+    if (cleaned.length != RGB_HEX_LENGTH || !cleaned.all(::isAsciiHexDigit)) {
+        return fallback
+    }
+    val parsed = cleaned.toLongOrNull(HEX_BASE) ?: return fallback
     return Color((OPAQUE_ALPHA or parsed).toInt())
 }
+
+private fun isAsciiHexDigit(ch: Char): Boolean = ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
 
 private fun ColorScheme.withAmoledBlackSurfaces(): ColorScheme = copy(
     background = Color.Black,

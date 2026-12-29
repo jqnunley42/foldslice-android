@@ -82,6 +82,8 @@ object SlicerLimits {
     const val MAX_3MF_UNCOMPRESSED_BYTES: Long = 150L * 1024L * 1024L
     const val MAX_ZIP_COMPRESSION_RATIO: Long = 50L
     const val MAX_TRIANGLES: Int = 500_000
+    const val MAX_VERTICES: Int = 1_000_000
+    const val MAX_FACE_RECORDS: Int = 1_000_000
     const val MAX_COORDINATE_ABS_MM: Double = 10_000.0
 }
 

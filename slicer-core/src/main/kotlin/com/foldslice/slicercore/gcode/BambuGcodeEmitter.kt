@@ -62,6 +62,8 @@ object BambuGcodeEmitter {
                 config = config,
                 bounds = bounds,
                 out = body,
+                nozzleFirst = nozzleFirst,
+                nozzleOther = nozzleOther,
                 currentSlot = startSlot,
                 currentHotend =
                 layers
@@ -75,7 +77,7 @@ object BambuGcodeEmitter {
             )
 
         for (layer in layers) {
-            state.emitLayer(layer, nozzleOther, bedOther)
+            state.emitLayer(layer, bedOther)
         }
 
         appendEndSequence(
@@ -95,7 +97,7 @@ object BambuGcodeEmitter {
                 totalFilamentGrams = slotUsages.sumOf { it.usedGrams },
                 totalFilamentMeters = slotUsages.sumOf { it.usedMeters },
                 totalCostUsd = slotUsages.sumOf { it.estimatedCostUsd },
-                peakNozzleTempC = maxOf(nozzleFirst, nozzleOther),
+                peakNozzleTempC = state.peakNozzleTempC,
                 peakBedTempC = maxOf(bedFirst, bedOther),
                 peakChamberTempC = chamberTemp,
                 slotUsages = slotUsages,
@@ -126,6 +128,8 @@ object BambuGcodeEmitter {
         private val config: SlicerConfig,
         private val bounds: BoundingBox3,
         private val out: StringBuilder,
+        private val nozzleFirst: Int,
+        private val nozzleOther: Int,
         private var currentSlot: Int,
         private var currentHotend: Int,
         private var curX: Double,
@@ -135,6 +139,9 @@ object BambuGcodeEmitter {
         val slotVolumeMm3 = linkedMapOf<Int, Double>()
         var motionTimeSeconds: Double = START_WARMUP_OVERHEAD_S
         var maxReachedZ: Double = curZ
+        var peakNozzleTempC: Int = maxOf(nozzleFirst, nozzleOther)
+        private var currentNozzleTempC: Int = nozzleFirst
+        private var currentLayerIndex: Int = 0
         private var isRetracted: Boolean = false
 
         private val defaultAccel = config.defaultAccelerationMmPerS2.coerceAtLeast(MIN_ACCEL_MM_PER_S2)
@@ -144,14 +151,19 @@ object BambuGcodeEmitter {
         private val travelFeed = config.travelSpeedMmPerS.coerceAtLeast(MIN_FEEDRATE_MM_PER_S)
         private val zHop = config.zHopMm.coerceAtLeast(0.0)
 
-        fun emitLayer(layer: SlicedLayer, nozzleOther: Int, bedOther: Int) {
+        fun emitLayer(layer: SlicedLayer, bedOther: Int) {
+            currentLayerIndex = layer.index
             motionTimeSeconds += LAYER_CHANGE_OVERHEAD_S
             out.append("; CHANGE_LAYER\n")
             out.append("; Z_HEIGHT: ").append(fmt3(layer.zHeightMm)).append('\n')
             out.append("; LAYER_HEIGHT: ").append(fmt3(layer.layerHeightMm)).append('\n')
             if (layer.index == 1) {
+                val activeFilament = resolveFilamentForSlot(config, currentSlot)
+                val targetTemp = resolveSlotNozzleTempC(currentSlot, activeFilament, isFirstLayer = false)
                 out.append("M140 S").append(bedOther).append('\n')
-                out.append("M104 S").append(nozzleOther).append('\n')
+                out.append("M104 S").append(targetTemp).append('\n')
+                currentNozzleTempC = targetTemp
+                peakNozzleTempC = maxOf(peakNozzleTempC, targetTemp)
                 appendFanCommands(out, config)
             }
             for (seg in layer.segments) {
@@ -186,9 +198,16 @@ object BambuGcodeEmitter {
             if (seg.isExtrusion && targetSlot != currentSlot) {
                 val newZero = targetSlot - 1
                 val newFilament = resolveFilamentForSlot(config, targetSlot)
+                val targetTemp = resolveSlotNozzleTempC(targetSlot, newFilament, isFirstLayer = currentLayerIndex == 0)
                 out.append("M620 S").append(newZero).append("A\n")
                 out.append("T").append(newZero).append('\n')
                 out.append("M621 S").append(newZero).append("A\n")
+                if (targetTemp != currentNozzleTempC) {
+                    out.append("M104 S").append(targetTemp).append('\n')
+                    out.append("M109 S").append(targetTemp).append('\n')
+                    currentNozzleTempC = targetTemp
+                    peakNozzleTempC = maxOf(peakNozzleTempC, targetTemp)
+                }
                 out.append("M900 K").append(fmt3(newFilament.pressureAdvanceK)).append('\n')
                 currentSlot = targetSlot
                 currentHotend = seg.hotendIndex
@@ -198,6 +217,16 @@ object BambuGcodeEmitter {
                 out.append("; HOTEND_SELECT ").append(seg.hotendIndex).append('\n')
                 currentHotend = seg.hotendIndex
             }
+        }
+
+        private fun resolveSlotNozzleTempC(slot1Based: Int, filament: FilamentPreset, isFirstLayer: Boolean): Int {
+            val rawTemp =
+                when {
+                    slot1Based == config.activeAmsSlot1Based -> if (isFirstLayer) nozzleFirst else nozzleOther
+                    isFirstLayer -> filament.nozzleTempFirstLayerC
+                    else -> filament.nozzleTempOtherLayersC
+                }
+            return rawTemp.coerceIn(0, printer.maxNozzleTempC)
         }
 
         private fun moveToStartIfNeeded(sx: Double, sy: Double, sz: Double) {

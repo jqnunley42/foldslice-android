@@ -236,15 +236,123 @@ class FoldSliceEngineTest {
         assertThrows<SlicerException.OutOfPrintableBounds> {
             CustomGcodeValidator.validate("G0 X10 Y100 F3000", BuiltInPrinters.H2C, HotendMode.DUAL, "Start")
         }
-        // Comments are ignored by validator
+        // Comments are ignored by validator; G91 relative mode is rejected
         val safe =
             CustomGcodeValidator.validate(
-                "; M109 S999 comment only\nG91\nG1 Z2 F600\nG90",
+                "; M109 S999 comment only\nG90\nG1 X10 Y10 Z2 F600",
                 BuiltInPrinters.X1C,
                 HotendMode.SINGLE,
                 "End",
             )
-        assertEquals(4, safe.size)
+        assertEquals(3, safe.size)
+        assertThrows<SlicerException.MalformedFormat> {
+            CustomGcodeValidator.validate("G91\nG1 Z2 F600", BuiltInPrinters.X1C, HotendMode.SINGLE, "End")
+        }
+    }
+
+    @Test
+    fun `slices calibrationCube20mm with 0_08mm layers and 0_20mm first layer without dropping upper walls`() {
+        val printer = BuiltInPrinters.H2C
+        val cubeObj =
+            PlateObject(
+                id = "cube-fine",
+                name = "FineCube",
+                mesh = DemoMeshes.calibrationCube20mm(),
+                transform = printer.defaultSpawnTransform(HotendMode.LEFT),
+            )
+        val config =
+            SlicerConfig
+                .fromPresets(
+                    printer = printer,
+                    filament = BuiltInFilaments.PLA,
+                    layerHeightMm = 0.08,
+                ).copy(firstLayerHeightMm = 0.20)
+
+        val plate = engine.slice("FineCubePlate", listOf(cubeObj), config)
+        // 0.20mm first layer (zPlane=0.10) + 247 layers of 0.08mm (k=1..247, max zPlane=19.92 < 20.0) = 248 layers
+        assertEquals(248, plate.layers.size)
+        for (layer in plate.layers) {
+            val outerWallCount = layer.segments.count { it.moveType == MoveType.OUTER_WALL }
+            assertTrue("Expected full perimeter outer walls on layer ${layer.index} (z=${layer.zHeightMm})", outerWallCount >= 4)
+        }
+    }
+
+    @Test
+    fun `CustomGcodeValidator rejects compact tokens scientific notation G91 G2 G3 duplicate params and strips ISO controls`() {
+        val printer = BuiltInPrinters.X1C
+        assertThrows<SlicerException.MalformedFormat> {
+            CustomGcodeValidator.validate("M104S999", printer, HotendMode.SINGLE, "Start")
+        }
+        assertThrows<SlicerException.MalformedFormat> {
+            CustomGcodeValidator.validate("M0109S350", printer, HotendMode.SINGLE, "Start")
+        }
+        assertThrows<SlicerException.OutOfPrintableBounds> {
+            CustomGcodeValidator.validate("G1X9999", printer, HotendMode.SINGLE, "Start")
+        }
+        assertThrows<SlicerException.OutOfPrintableBounds> {
+            CustomGcodeValidator.validate("G01X10Y400", printer, HotendMode.SINGLE, "Start")
+        }
+        assertThrows<SlicerException.OutOfPrintableBounds> {
+            CustomGcodeValidator.validate("N10 G0 X300", printer, HotendMode.SINGLE, "Start")
+        }
+        assertThrows<SlicerException.MalformedFormat> {
+            CustomGcodeValidator.validate("M104 S1e5", printer, HotendMode.SINGLE, "Start")
+        }
+        assertThrows<SlicerException.MalformedFormat> {
+            CustomGcodeValidator.validate("G1 X1.5E3", printer, HotendMode.SINGLE, "Start")
+        }
+        assertThrows<SlicerException.MalformedFormat> {
+            CustomGcodeValidator.validate("M104 S200 S999", printer, HotendMode.SINGLE, "Start")
+        }
+        assertThrows<SlicerException.MalformedFormat> {
+            CustomGcodeValidator.validate("G91", printer, HotendMode.SINGLE, "End")
+        }
+        assertThrows<SlicerException.MalformedFormat> {
+            CustomGcodeValidator.validate("G091", printer, HotendMode.SINGLE, "End")
+        }
+        for (arcCmd in listOf("G2 X10 Y10 I5 J0", "G3 X10 Y10 R5", "G02 X10 Y10 I5", "G03 X10 Y10 J5")) {
+            assertThrows<SlicerException.MalformedFormat> {
+                CustomGcodeValidator.validate(arcCmd, printer, HotendMode.SINGLE, "Start")
+            }
+        }
+        // C1 ISO control characters (e.g. U+009B CSI) are stripped from validated output
+        val cleaned = CustomGcodeValidator.validate("G90\u009B ; ok\u0085", printer, HotendMode.SINGLE, "Start")
+        assertEquals(listOf("G90 ; ok"), cleaned)
+        // Normal spaced extrusion move remains accepted
+        val validMove = CustomGcodeValidator.validate("G1 X10 Y10 E1.5 F1800", printer, HotendMode.SINGLE, "Start")
+        assertEquals(1, validMove.size)
+    }
+
+    @Test
+    fun `emits clamped M104 and M109 nozzle temperature change on multi-material AMS slot switch`() {
+        val printer = BuiltInPrinters.H2C
+        val cube = DemoMeshes.calibrationCube20mm()
+        val slots =
+            BuiltInFilaments.defaultAmsSlots().map { slot ->
+                when (slot.slot1Based) {
+                    1 -> slot.copy(filamentPresetId = BuiltInFilaments.PLA.id)
+                    2 -> slot.copy(filamentPresetId = BuiltInFilaments.PETG.id)
+                    else -> slot
+                }
+            }
+        val obj1 = PlateObject("o1", "PlaCube", cube, Transform3D(translationX = 120.0, translationY = 160.0), amsSlot1Based = 1)
+        val obj2 = PlateObject("o2", "PetgCube", cube, Transform3D(translationX = 190.0, translationY = 160.0), amsSlot1Based = 2)
+        val config =
+            SlicerConfig
+                .fromPresets(
+                    printer = printer,
+                    filament = BuiltInFilaments.PLA,
+                    layerHeightMm = 0.28,
+                    activeAmsSlot1Based = 1,
+                    amsSlots = slots,
+                )
+        val plate = engine.slice("MultiMatTemp", listOf(obj1, obj2), config)
+        val gcode = plate.gcode
+        val petgTemp = BuiltInFilaments.PETG.nozzleTempOtherLayersC
+        val plaTemp = BuiltInFilaments.PLA.nozzleTempOtherLayersC
+        assertTrue("Expected M104 S$petgTemp on PETG slot switch", gcode.contains("T1\nM621 S1A\nM104 S$petgTemp\nM109 S$petgTemp\n"))
+        assertTrue("Expected M109 S$plaTemp when returning to PLA", gcode.contains("T0\nM621 S0A\nM104 S$plaTemp\nM109 S$plaTemp\n"))
+        assertTrue("Summary peak nozzle temp should reflect PETG", plate.summary.peakNozzleTempC >= petgTemp)
     }
 
     @Test

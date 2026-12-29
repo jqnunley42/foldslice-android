@@ -84,9 +84,13 @@ fun SimpleSettingsPane(
             onUpdateConfig = onUpdateConfig,
         )
 
-        StrengthAndInfillCard(
+        StrengthCard(
             state = state,
             onSelectStrengthPreset = onSelectStrengthPreset,
+        )
+
+        InfillCard(
+            state = state,
             onUpdateConfig = onUpdateConfig,
         )
 
@@ -322,15 +326,11 @@ private fun QualityLayerCard(state: FoldSliceUiState, onUpdateConfig: ((SlicerCo
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StrengthAndInfillCard(
-    state: FoldSliceUiState,
-    onSelectStrengthPreset: (StrengthPreset) -> Unit,
-    onUpdateConfig: ((SlicerConfig) -> SlicerConfig) -> Unit,
-) {
+private fun StrengthCard(state: FoldSliceUiState, onSelectStrengthPreset: (StrengthPreset) -> Unit) {
     val cfg = state.activeConfig
     SectionCard(
-        title = "4 & 5. Strength & Infill",
-        subtitle = "${cfg.wallLoops} walls • ${cfg.infillDensityPercent}% ${cfg.infillPattern.displayName}",
+        title = "4. Strength",
+        subtitle = "${cfg.wallLoops} walls • ${cfg.topShellLayers}T/${cfg.bottomShellLayers}B shells",
     ) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -345,7 +345,17 @@ private fun StrengthAndInfillCard(
                 )
             }
         }
+    }
+}
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InfillCard(state: FoldSliceUiState, onUpdateConfig: ((SlicerConfig) -> SlicerConfig) -> Unit) {
+    val cfg = state.activeConfig
+    SectionCard(
+        title = "5. Infill Density & Pattern",
+        subtitle = "${cfg.infillDensityPercent}% ${cfg.infillPattern.displayName}",
+    ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

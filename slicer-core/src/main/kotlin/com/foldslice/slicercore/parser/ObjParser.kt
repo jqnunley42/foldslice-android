@@ -2,13 +2,17 @@ package com.foldslice.slicercore.parser
 
 import com.foldslice.slicercore.model.Mesh3D
 import com.foldslice.slicercore.model.SlicerException
+import com.foldslice.slicercore.model.SlicerLimits
 import com.foldslice.slicercore.model.Triangle
 import com.foldslice.slicercore.model.Vec3
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
 
-internal class ObjParser : FormatMeshParser {
+internal class ObjParser(
+    private val maxVertices: Int = SlicerLimits.MAX_VERTICES,
+    private val maxFaceRecords: Int = SlicerLimits.MAX_FACE_RECORDS,
+) : FormatMeshParser {
     override fun parse(fileName: String, input: InputStream, declaredSizeBytes: Long?): List<Mesh3D> {
         val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
         val vertices = mutableListOf<Vec3>()
@@ -16,6 +20,7 @@ internal class ObjParser : FormatMeshParser {
         val meshes = mutableListOf<Mesh3D>()
         var currentName: String? = null
         var currentTriangles = mutableListOf<Triangle>()
+        var faceRecordCount = 0
 
         fun flushCurrentMesh() {
             if (currentTriangles.isNotEmpty()) {
@@ -43,8 +48,24 @@ internal class ObjParser : FormatMeshParser {
                             currentName = line.substring(1).trim().ifBlank { null }
                         }
                     }
-                    "v" -> vertices += parseVertex(tokens, collector)
-                    "f" -> parseFace(tokens, vertices, collector, currentTriangles)
+                    "v" -> {
+                        if (vertices.size >= maxVertices) {
+                            throw SlicerException.InvalidGeometry(
+                                "OBJ vertex count exceeds maximum supported limit ($maxVertices).",
+                            )
+                        }
+                        vertices += parseVertex(tokens, collector)
+                    }
+                    "f" -> {
+                        faceRecordCount += 1
+                        if (faceRecordCount > maxFaceRecords) {
+                            throw SlicerException.TriangleLimitExceeded(
+                                triangleCount = faceRecordCount,
+                                maxTriangles = maxFaceRecords,
+                            )
+                        }
+                        parseFace(tokens, vertices, collector, currentTriangles)
+                    }
                 }
             }
             rawLine = reader.readLine()

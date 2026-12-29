@@ -122,8 +122,10 @@ class FoldSliceViewModelTest {
         )
 
         vm.duplicateSelectedObject()
+        advanceUntilIdle()
         assertEquals(2, vm.uiState.value.objects.size)
         vm.autoArrangePlate()
+        advanceUntilIdle()
         val boundsList =
             vm.uiState.value.objects
                 .map { it.worldBounds() }
@@ -150,11 +152,16 @@ class FoldSliceViewModelTest {
 
         vm.configOps.selectPrinter(BuiltInPrinters.A1_MINI.id)
         vm.loadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM)
+        advanceUntilIdle()
         vm.scaleSelectedObjectPercent(500.0) // 100mm cube
         vm.duplicateSelectedObject()
+        advanceUntilIdle()
         vm.duplicateSelectedObject()
+        advanceUntilIdle()
         vm.duplicateSelectedObject()
+        advanceUntilIdle()
         vm.autoArrangePlate()
+        advanceUntilIdle()
 
         assertEquals(4, vm.uiState.value.objects.size)
         assertNotNull(vm.uiState.value.snackbarMessage)
@@ -237,6 +244,7 @@ class FoldSliceViewModelTest {
         advanceUntilIdle()
 
         vm.loadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM)
+        advanceUntilIdle()
         vm.slicePlate()
         advanceUntilIdle()
 
@@ -284,6 +292,7 @@ class FoldSliceViewModelTest {
         advanceUntilIdle()
 
         vm.loadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM)
+        awaitPlateObjects(vm)
         vm.slicePlate()
         vm.cancelSlice()
         sliceGate.complete(Unit)
@@ -310,6 +319,7 @@ class FoldSliceViewModelTest {
             )
         vm.lanOps.savePrinterProfile(profile)
         vm.loadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM)
+        advanceUntilIdle()
         vm.slicePlate()
         advanceUntilIdle()
 
@@ -376,6 +386,7 @@ class FoldSliceViewModelTest {
             ),
         )
         vm.loadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM)
+        advanceUntilIdle()
         vm.slicePlate()
         advanceUntilIdle()
 
@@ -432,6 +443,158 @@ class FoldSliceViewModelTest {
             vm.uiState.value.snackbarMessage!!
                 .contains("exceeds limit"),
         )
+
+        harness.importer.errorToThrow = IllegalArgumentException("MALFORMED UTF-8")
+        vm.importMeshStream(
+            fileName = "bad.3mf",
+            declaredSizeBytes = 10L,
+            inputProvider = { ByteArrayInputStream(ByteArray(0)) },
+        )
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isBusyImportingMesh)
+        assertTrue(vm.uiState.value.snackbarMessage!!.contains("Malformed format"))
+    }
+
+    @Test
+    fun amsMappingPinsEqualEndpointPinClearTelemetryPersistenceAndPendingExport() = runTest(testDispatcher) {
+        // pinsEqual rejects malformed identical strings and accepts equivalent canonical formats
+        val validPin = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+        val compactPin = "sha256:" + validPin.replace(":", "").lowercase()
+        assertTrue(FoldSliceDomainHelpers.pinsEqual(validPin, compactPin))
+        assertFalse(FoldSliceDomainHelpers.pinsEqual("not-a-pin", "not-a-pin"))
+        assertFalse(FoldSliceDomainHelpers.pinsEqual("", ""))
+
+        // Positional ams_mapping for slot-3-only and slots-1-and-3 prints
+        val baseConfig = SlicerConfig.fromPresets(BuiltInPrinters.H2C)
+        val slot3Plate =
+            buildFakeSlicedPlate("Slot3Only", baseConfig).let { plate ->
+                plate.copy(
+                    summary = plate.summary.copy(
+                        slotUsages = listOf(FilamentSlotUsage(3, "PLA", "#FFFFFF", 1.0, 3.0, 0.1)),
+                    ),
+                )
+            }
+        assertEquals(listOf(-1, -1, 2), FoldSliceDomainHelpers.buildAmsMapping(slot3Plate, emptyList()))
+
+        val slot1And3Plate =
+            slot3Plate.copy(
+                summary = slot3Plate.summary.copy(
+                    slotUsages =
+                    listOf(
+                        FilamentSlotUsage(1, "PLA", "#00AE42", 1.0, 3.0, 0.1),
+                        FilamentSlotUsage(3, "PETG", "#1E88E5", 1.0, 3.0, 0.1),
+                    ),
+                ),
+            )
+        assertEquals(listOf(0, -1, 2), FoldSliceDomainHelpers.buildAmsMapping(slot1And3Plate, emptyList()))
+
+        val harness = createHarness()
+        val vm = harness.viewModel
+        advanceUntilIdle()
+
+        // Pending export artifact survives in ViewModel and is cleared on consume
+        val artifact = ExportedArtifact(ExportTarget.RAW_GCODE, "plate.gcode", "text/plain", "G28\n".toByteArray())
+        vm.setPendingExportArtifact(artifact)
+        assertEquals(artifact, vm.consumePendingExportArtifact())
+        assertNull(vm.consumePendingExportArtifact())
+
+        // Changing host or ftpsPort clears stale approvedCertSha256Pin
+        val initialProfile =
+            SavedPrinterProfile(
+                displayName = "H2C",
+                host = "192.168.1.50",
+                serialNumber = "01P00A000000001",
+                accessCode = "12345678",
+                approvedCertSha256Pin = validPin,
+            )
+        vm.lanOps.savePrinterProfile(initialProfile)
+        advanceUntilIdle()
+        assertEquals(validPin, harness.vault.stored?.approvedCertSha256Pin)
+
+        // refreshPrinterTelemetry persists telemetry and refreshes Glance widget
+        vm.lanOps.refreshPrinterTelemetry()
+        advanceUntilIdle()
+        assertNotNull(harness.prefs.lastTelemetry)
+        assertEquals("IDLE", harness.prefs.lastTelemetry?.gcodeState)
+        assertEquals(1, harness.widgetRefreshCount)
+
+        // Host change clears stale pin
+        vm.lanOps.savePrinterProfile(initialProfile.copy(host = "192.168.1.51"))
+        advanceUntilIdle()
+        assertNull(harness.vault.stored?.approvedCertSha256Pin)
+
+        // Port change clears stale pin
+        vm.lanOps.savePrinterProfile(initialProfile.copy(host = "192.168.1.51", approvedCertSha256Pin = validPin))
+        advanceUntilIdle()
+        assertEquals(validPin, harness.vault.stored?.approvedCertSha256Pin)
+        vm.lanOps.savePrinterProfile(initialProfile.copy(host = "192.168.1.51", ftpsPort = 1990, approvedCertSha256Pin = validPin))
+        advanceUntilIdle()
+        assertNull(harness.vault.stored?.approvedCertSha256Pin)
+    }
+
+    @Test
+    fun rapidCancelAndResliceUsesIndependentPerJobCancellationFlags() = runTest(testDispatcher) {
+        val jobStarts = java.util.concurrent.atomic.AtomicInteger(0)
+        val firstJobGate = CompletableDeferred<Unit>()
+        val firstJobSawCancel = java.util.concurrent.atomic.AtomicBoolean(false)
+        val secondJobSawCancel = java.util.concurrent.atomic.AtomicBoolean(false)
+        val engine =
+            object : SlicingEngine {
+                override fun slice(
+                    plateName: String,
+                    objects: List<PlateObject>,
+                    config: SlicerConfig,
+                    isCancelled: () -> Boolean,
+                    onProgress: (Float, String) -> Unit,
+                ): SlicedPlate {
+                    val runNumber = jobStarts.incrementAndGet()
+                    if (runNumber == 1) {
+                        while (!firstJobGate.isCompleted) {
+                            Thread.sleep(5)
+                        }
+                        firstJobSawCancel.set(isCancelled())
+                        if (isCancelled()) throw SlicerException.Cancelled()
+                    } else {
+                        secondJobSawCancel.set(isCancelled())
+                    }
+                    return buildFakeSlicedPlate(plateName, config)
+                }
+            }
+        val harness = createHarness(slicingEngine = engine, useUnconfinedDefault = false)
+        val vm = harness.viewModel
+        advanceUntilIdle()
+
+        vm.loadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM)
+        awaitPlateObjects(vm)
+        vm.slicePlate()
+        // Wait for run #1 to enter engine
+        val waitDeadline = System.currentTimeMillis() + 2_000L
+        while (jobStarts.get() < 1 && System.currentTimeMillis() < waitDeadline) {
+            advanceUntilIdle()
+            Thread.sleep(5)
+        }
+        vm.cancelSlice()
+        vm.slicePlate()
+        firstJobGate.complete(Unit)
+        val finishDeadline = System.currentTimeMillis() + 2_000L
+        while ((vm.uiState.value.isSlicing || jobStarts.get() < 2) && System.currentTimeMillis() < finishDeadline) {
+            advanceUntilIdle()
+            Thread.sleep(10)
+        }
+        advanceUntilIdle()
+
+        assertTrue("First cancelled job must observe cancellation", firstJobSawCancel.get())
+        assertFalse("Second job must not inherit first job cancellation", secondJobSawCancel.get())
+        assertNotNull("Second job result should be stored", vm.uiState.value.slicedPlate)
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.awaitPlateObjects(vm: FoldSliceViewModel) {
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (vm.uiState.value.objects.isEmpty() && System.currentTimeMillis() < deadline) {
+            advanceUntilIdle()
+            Thread.sleep(5)
+        }
+        assertTrue("Expected demo model to finish loading onto plate", vm.uiState.value.objects.isNotEmpty())
     }
 
     private fun createHarness(
@@ -612,6 +775,7 @@ class FoldSliceViewModelTest {
         private val flowState = MutableStateFlow(FoldSlicePreferencesState(activeSlicerConfig = SlicerConfig.fromPresets()))
         val savedProfiles = mutableListOf<SavedOrcaProfile>()
         val recentPlates = mutableListOf<RecentPlateSummary>()
+        var lastTelemetry: com.foldslice.app.data.CachedPrinterTelemetry? = null
 
         override val preferencesState: Flow<FoldSlicePreferencesState> = flowState
 
@@ -640,6 +804,11 @@ class FoldSliceViewModelTest {
         override suspend fun recordRecentPlate(plate: RecentPlateSummary) {
             recentPlates.add(0, plate)
             flowState.value = flowState.value.copy(recentPlates = recentPlates.toList())
+        }
+
+        override suspend fun savePrinterTelemetry(telemetry: com.foldslice.app.data.CachedPrinterTelemetry) {
+            lastTelemetry = telemetry
+            flowState.value = flowState.value.copy(lastPrinterTelemetry = telemetry)
         }
     }
 }

@@ -265,7 +265,11 @@ object ApkPageAlignmentVerifier {
         val phNum = headerBuf.getShort(56).toInt() and 0xFFFF
         validateProgramHeaderBounds(phOff, phEntSize, phNum, uncompressedSize, label)
 
-        val phTableSize = phEntSize * phNum
+        val phTableSizeLong = Math.multiplyExact(phEntSize.toLong(), phNum.toLong())
+        check(phTableSizeLong in 1L..Int.MAX_VALUE.toLong()) {
+            "ELF64 program header table size ($phTableSizeLong) exceeds supported bounds in '$label'."
+        }
+        val phTableSize = phTableSizeLong.toInt()
         val phTableBytes = ByteArray(phTableSize)
         raf.seek(dataOffset + phOff)
         raf.readFully(phTableBytes)

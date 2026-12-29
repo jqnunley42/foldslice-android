@@ -219,13 +219,21 @@ private fun PrinterConfigDialog(
     var connectionMode by remember(existing) {
         mutableStateOf(existing?.connectionMode ?: PrinterConnectionMode.CLOUD_SAFE)
     }
+    val hostChanged = existing != null && !existing.host.trim().equals(host.trim(), ignoreCase = true)
     val currentProfile =
-        SavedPrinterProfile(
+        existing?.copy(
             displayName = displayName,
             host = host,
             serialNumber = serial,
             accessCode = accessCode,
-            approvedCertSha256Pin = existing?.approvedCertSha256Pin,
+            approvedCertSha256Pin = if (hostChanged) null else existing.approvedCertSha256Pin,
+            connectionMode = connectionMode,
+        ) ?: SavedPrinterProfile(
+            displayName = displayName,
+            host = host,
+            serialNumber = serial,
+            accessCode = accessCode,
+            approvedCertSha256Pin = null,
             connectionMode = connectionMode,
         )
 

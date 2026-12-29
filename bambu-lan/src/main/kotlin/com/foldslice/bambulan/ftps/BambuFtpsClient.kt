@@ -129,12 +129,14 @@ class BambuFtpsClient(
             onProgress(UploadProgress(0L, totalBytes, STAGE_CONNECTING))
             currentCoroutineContext().ensureActive()
 
+            val pinnedSession = tlsConnector.createPinnedTlsSession(config.approvedCertSha256Pin)
             val connectedControl =
                 tlsConnector.connectPinnedTlsSocket(
                     host = config.host,
                     port = config.ftpsPort,
                     approvedSha256Pin = config.approvedCertSha256Pin,
                     timeoutMs = connectTimeoutMs,
+                    pinnedSession = pinnedSession,
                     onSocketCreated = socketTracker::track,
                 )
             controlSocket = connectedControl
@@ -180,6 +182,8 @@ class BambuFtpsClient(
                     port = dataPort,
                     approvedSha256Pin = config.approvedCertSha256Pin,
                     timeoutMs = ioTimeoutMs,
+                    pinnedSession = pinnedSession,
+                    sessionCachePort = connectedControl.port,
                     onSocketCreated = socketTracker::track,
                 )
             dataSslSocket = wrappedDataSocket

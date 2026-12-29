@@ -30,8 +30,15 @@ internal class MockFtpsServer(
     private val stallWelcomeMs: Long = 0L,
     private val readDelayPerChunkMs: Long = 0L,
     private val acceptMultipleConnections: Boolean = false,
+    private val enabledProtocols: Array<String>? = null,
 ) : Closeable {
-    private val serverSocket: SSLServerSocket = serverIdentity.openLoopbackServerSocket()
+    private val serverSocket: SSLServerSocket =
+        serverIdentity.openLoopbackServerSocket().apply {
+            val forcedProtocols = this@MockFtpsServer.enabledProtocols
+            if (forcedProtocols != null) {
+                enabledProtocols = forcedProtocols
+            }
+        }
     private val stopped = AtomicBoolean(false)
     private val workerThread: Thread
 
@@ -41,6 +48,10 @@ internal class MockFtpsServer(
     val uploadedBytes: AtomicReference<ByteArray?> = AtomicReference(null)
     val lastDirectory: AtomicReference<String> = AtomicReference("/")
     val lastClientError: AtomicReference<Throwable?> = AtomicReference(null)
+    val lastControlSessionId: AtomicReference<ByteArray?> = AtomicReference(null)
+    val lastControlSessionCreationTime: AtomicReference<Long?> = AtomicReference(null)
+    val lastDataSessionId: AtomicReference<ByteArray?> = AtomicReference(null)
+    val lastDataSessionCreationTime: AtomicReference<Long?> = AtomicReference(null)
 
     init {
         workerThread =
@@ -93,6 +104,8 @@ internal class MockFtpsServer(
     private fun serveSession(socket: SSLSocket) {
         socket.soTimeout = 5_000
         socket.startHandshake()
+        lastControlSessionId.set(socket.session.id)
+        lastControlSessionCreationTime.set(socket.session.creationTime)
         val input = BufferedInputStream(socket.inputStream)
         val state = FtpsSessionState(socket.outputStream)
         try {
@@ -235,12 +248,15 @@ internal class MockFtpsServer(
                 ) as SSLSocket
             sslData.useClientMode = false
             sslData.enabledProtocols =
-                sslData.supportedProtocols
-                    .filter { protocol -> protocol == "TLSv1.3" || protocol == "TLSv1.2" }
-                    .toTypedArray()
+                enabledProtocols
+                    ?: sslData.supportedProtocols
+                        .filter { protocol -> protocol == "TLSv1.3" || protocol == "TLSv1.2" }
+                        .toTypedArray()
             sslData.soTimeout = 5_000
             sslData.use { data ->
                 data.startHandshake()
+                lastDataSessionId.set(data.session.id)
+                lastDataSessionCreationTime.set(data.session.creationTime)
                 val output = ByteArrayOutputStream()
                 val chunk = ByteArray(8 * 1024)
                 val input = data.inputStream

@@ -349,6 +349,8 @@ fun ToolpathLegendStrip(showTravelMoves: Boolean, onToggleTravelMoves: () -> Uni
             LegendSwatch(label = "Top/Bottom", color = ToolpathColors.TopBottomSkin)
             LegendSwatch(label = "Sparse Infill", color = ToolpathColors.SparseInfill)
             LegendSwatch(label = "Support", color = ToolpathColors.Support)
+            LegendSwatch(label = "Skirt/Brim", color = ToolpathColors.SkirtBrim)
+            LegendSwatch(label = "Prime Tower", color = ToolpathColors.PrimeTower)
             FilterChip(
                 selected = showTravelMoves,
                 onClick = onToggleTravelMoves,

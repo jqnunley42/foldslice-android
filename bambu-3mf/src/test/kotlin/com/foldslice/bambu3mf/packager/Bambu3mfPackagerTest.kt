@@ -227,6 +227,7 @@ class Bambu3mfPackagerTest {
         assertEquals("220", firstArrayText(projectJson, "nozzle_temperature"))
         assertEquals("220", firstArrayText(projectJson, "nozzle_temperature_initial_layer"))
         assertEquals("45", firstArrayText(projectJson, "chamber_temperature"))
+        assertEquals(4, projectJson["exhaust_fan_speed"]?.jsonArray?.size)
     }
 
     private fun verifyThumbnailPng(pngBytes: ByteArray) {

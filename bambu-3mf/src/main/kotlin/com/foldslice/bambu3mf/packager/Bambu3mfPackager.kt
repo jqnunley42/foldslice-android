@@ -382,6 +382,7 @@ object Bambu3mfPackager {
         val fanMins = ArrayList<JsonPrimitive>(orderedSlots.size)
         val fanMaxs = ArrayList<JsonPrimitive>(orderedSlots.size)
         val auxFans = ArrayList<JsonPrimitive>(orderedSlots.size)
+        val exhaustFans = ArrayList<JsonPrimitive>(orderedSlots.size)
         val pressureAdvances = ArrayList<JsonPrimitive>(orderedSlots.size)
 
         for (slot in orderedSlots) {
@@ -423,6 +424,7 @@ object Bambu3mfPackager {
             fanMins += JsonPrimitive((if (isActive) config.fanMinPercent else preset.fanMinPercent).toString())
             fanMaxs += JsonPrimitive((if (isActive) config.fanMaxPercent else preset.fanMaxPercent).toString())
             auxFans += JsonPrimitive((if (isActive) config.auxFanPercent else preset.auxFanPercent).toString())
+            exhaustFans += JsonPrimitive((if (isActive) config.exhaustFanPercent else preset.exhaustFanPercent).toString())
             pressureAdvances += JsonPrimitive(XmlSanitizer.formatCompactDecimal(paK, 4))
         }
 
@@ -442,6 +444,7 @@ object Bambu3mfPackager {
         entries["fan_min_speed"] = JsonArray(fanMins)
         entries["fan_max_speed"] = JsonArray(fanMaxs)
         entries["additional_cooling_fan_speed"] = JsonArray(auxFans)
+        entries["exhaust_fan_speed"] = JsonArray(exhaustFans)
         entries["pressure_advance"] = JsonArray(pressureAdvances)
     }
 

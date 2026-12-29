@@ -83,20 +83,44 @@ class TofuTlsSocketConnector(private val socketFactoryProvider: SocketFactoryPro
         onSocketCreated = {},
     )
 
+    internal class PinnedTlsSession(val sslContext: SSLContext, val parsedPin: ParsedPin?, val trustManager: PinnedX509TrustManager)
+
+    internal fun createPinnedTlsSession(approvedSha256Pin: String?): PinnedTlsSession {
+        val parsedPin = parseOptionalExpectedPin(approvedSha256Pin)
+        val trustManager = PinnedX509TrustManager(parsedPin)
+        val sslContext = buildSslContext(trustManager)
+        return PinnedTlsSession(
+            sslContext = sslContext,
+            parsedPin = parsedPin,
+            trustManager = trustManager,
+        )
+    }
+
     internal fun connectPinnedTlsSocket(
         host: String,
         port: Int,
         approvedSha256Pin: String?,
         timeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        pinnedSession: PinnedTlsSession? = null,
         onSocketCreated: (Socket) -> Unit,
     ): SSLSocket {
-        val parsedPin = parseOptionalExpectedPin(approvedSha256Pin)
         val rawSocket = openRawSocket(host, port, timeoutMs, onSocketCreated)
-        return wrapPinnedWithParsedPin(
+        val session =
+            try {
+                pinnedSession ?: createPinnedTlsSession(approvedSha256Pin)
+            } catch (err: IllegalArgumentException) {
+                closeQuietly(rawSocket, err)
+                throw err
+            } catch (err: BambuLanException) {
+                closeQuietly(rawSocket, err)
+                throw err
+            }
+        return wrapPinnedWithSession(
             rawSocket = rawSocket,
             host = host,
             port = port,
-            parsedPin = parsedPin,
+            sessionCachePort = port,
+            session = session,
             timeoutMs = timeoutMs,
             onSocketCreated = onSocketCreated,
         )
@@ -156,6 +180,8 @@ class TofuTlsSocketConnector(private val socketFactoryProvider: SocketFactoryPro
         port = port,
         approvedSha256Pin = approvedSha256Pin,
         timeoutMs = timeoutMs,
+        pinnedSession = null,
+        sessionCachePort = port,
         onSocketCreated = {},
     )
 
@@ -165,49 +191,56 @@ class TofuTlsSocketConnector(private val socketFactoryProvider: SocketFactoryPro
         port: Int,
         approvedSha256Pin: String?,
         timeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        pinnedSession: PinnedTlsSession? = null,
+        sessionCachePort: Int = port,
         onSocketCreated: (Socket) -> Unit,
     ): SSLSocket {
-        val parsedPin =
+        val session =
             try {
-                parseOptionalExpectedPin(approvedSha256Pin)
+                pinnedSession ?: createPinnedTlsSession(approvedSha256Pin)
             } catch (invalidPin: IllegalArgumentException) {
                 closeQuietly(rawSocket, invalidPin)
                 throw invalidPin
+            } catch (lanError: BambuLanException) {
+                closeQuietly(rawSocket, lanError)
+                throw lanError
             }
-        return wrapPinnedWithParsedPin(
+        return wrapPinnedWithSession(
             rawSocket = rawSocket,
             host = host,
             port = port,
-            parsedPin = parsedPin,
+            sessionCachePort = sessionCachePort,
+            session = session,
             timeoutMs = timeoutMs,
             onSocketCreated = onSocketCreated,
         )
     }
 
-    private fun wrapPinnedWithParsedPin(
+    private fun wrapPinnedWithSession(
         rawSocket: Socket,
         host: String,
         port: Int,
-        parsedPin: ParsedPin?,
+        sessionCachePort: Int,
+        session: PinnedTlsSession,
         timeoutMs: Int,
         onSocketCreated: (Socket) -> Unit,
     ): SSLSocket {
-        val trustManager = PinnedX509TrustManager(parsedPin)
-        val sslContext =
-            try {
-                buildSslContext(trustManager)
-            } catch (lanError: BambuLanException) {
-                closeQuietly(rawSocket, lanError)
-                throw lanError
-            }
-
+        session.trustManager.resetRejection()
         var sslSocket: SSLSocket? = null
         try {
-            val wrapped = wrapAndConfigureProtocols(sslContext, rawSocket, host, port, timeoutMs)
+            // JSSE SSLSocketImpl.getPeerPort() reads rawSocket.getPort(), ignoring createSocket's port arg.
+            // Presenting sessionCachePort on the shim makes JSSE resume the control-channel TLS session.
+            val socketForWrap =
+                if (sessionCachePort != rawSocket.port) {
+                    SessionPortSocketWrapper(rawSocket, sessionCachePort)
+                } else {
+                    rawSocket
+                }
+            val wrapped = wrapAndConfigureProtocols(session.sslContext, socketForWrap, host, sessionCachePort, timeoutMs)
             sslSocket = wrapped
             onSocketCreated(wrapped)
             wrapped.startHandshake()
-            verifyPostHandshakeLeafPin(wrapped, parsedPin)
+            verifyPostHandshakeLeafPin(wrapped, session.parsedPin)
             return wrapped
         } catch (lanError: BambuLanException) {
             closeQuietly(sslSocket, lanError)
@@ -216,11 +249,11 @@ class TofuTlsSocketConnector(private val socketFactoryProvider: SocketFactoryPro
         } catch (sslError: SSLException) {
             closeQuietly(sslSocket, sslError)
             closeQuietly(rawSocket, sslError)
-            throw mapHandshakeRejection(trustManager.rejection, host, port, sslError)
+            throw mapHandshakeRejection(session.trustManager.rejection, host, port, sslError)
         } catch (ioError: IOException) {
             closeQuietly(sslSocket, ioError)
             closeQuietly(rawSocket, ioError)
-            throw mapHandshakeRejection(trustManager.rejection, host, port, ioError)
+            throw mapHandshakeRejection(session.trustManager.rejection, host, port, ioError)
         }
     }
 
@@ -262,6 +295,92 @@ class TofuTlsSocketConnector(private val socketFactoryProvider: SocketFactoryPro
                     cause,
                 )
         }
+
+    private class SessionPortSocketWrapper(private val delegate: Socket, private val portOverride: Int) : Socket() {
+        override fun getPort(): Int = portOverride
+
+        override fun getInetAddress() = delegate.inetAddress
+
+        override fun getLocalAddress() = delegate.localAddress
+
+        override fun getLocalPort(): Int = delegate.localPort
+
+        override fun getRemoteSocketAddress() = delegate.remoteSocketAddress
+
+        override fun getLocalSocketAddress() = delegate.localSocketAddress
+
+        override fun getInputStream() = delegate.inputStream
+
+        override fun getOutputStream() = delegate.outputStream
+
+        override fun isConnected(): Boolean = delegate.isConnected
+
+        override fun isClosed(): Boolean = delegate.isClosed
+
+        override fun isBound(): Boolean = delegate.isBound
+
+        override fun isInputShutdown(): Boolean = delegate.isInputShutdown
+
+        override fun isOutputShutdown(): Boolean = delegate.isOutputShutdown
+
+        override fun shutdownInput() = delegate.shutdownInput()
+
+        override fun shutdownOutput() = delegate.shutdownOutput()
+
+        override fun setSoTimeout(timeout: Int) {
+            delegate.soTimeout = timeout
+        }
+
+        override fun getSoTimeout(): Int = delegate.soTimeout
+
+        override fun setTcpNoDelay(on: Boolean) {
+            delegate.tcpNoDelay = on
+        }
+
+        override fun getTcpNoDelay(): Boolean = delegate.tcpNoDelay
+
+        override fun setKeepAlive(on: Boolean) {
+            delegate.keepAlive = on
+        }
+
+        override fun getKeepAlive(): Boolean = delegate.keepAlive
+
+        override fun setSendBufferSize(size: Int) {
+            delegate.sendBufferSize = size
+        }
+
+        override fun getSendBufferSize(): Int = delegate.sendBufferSize
+
+        override fun setReceiveBufferSize(size: Int) {
+            delegate.receiveBufferSize = size
+        }
+
+        override fun getReceiveBufferSize(): Int = delegate.receiveBufferSize
+
+        override fun setSoLinger(on: Boolean, linger: Int) = delegate.setSoLinger(on, linger)
+
+        override fun getSoLinger(): Int = delegate.soLinger
+
+        override fun setOOBInline(on: Boolean) {
+            delegate.oobInline = on
+        }
+
+        override fun getOOBInline(): Boolean = delegate.oobInline
+
+        override fun setReuseAddress(on: Boolean) {
+            delegate.reuseAddress = on
+        }
+
+        override fun getReuseAddress(): Boolean = delegate.reuseAddress
+
+        override fun setTrafficClass(tc: Int) {
+            delegate.trafficClass = tc
+        }
+
+        override fun getTrafficClass(): Int = delegate.trafficClass
+
+        override fun close() = delegate.close()
+    }
 
     private fun wrapAndConfigureProtocols(sslContext: SSLContext, rawSocket: Socket, host: String, port: Int, timeoutMs: Int): SSLSocket {
         rawSocket.soTimeout = timeoutMs
@@ -315,9 +434,9 @@ class TofuTlsSocketConnector(private val socketFactoryProvider: SocketFactoryPro
         )
     }
 
-    private class ParsedPin(val bytes: ByteArray, val canonicalFingerprint: String)
+    internal class ParsedPin(val bytes: ByteArray, val canonicalFingerprint: String)
 
-    private sealed class HandshakeRejection {
+    internal sealed class HandshakeRejection {
         data class TofuRequired(val certificate: ServerCertificateInfo) : HandshakeRejection()
 
         data class PinMismatch(val expectedPin: String, val actualCertificate: ServerCertificateInfo) : HandshakeRejection()
@@ -341,10 +460,14 @@ class TofuTlsSocketConnector(private val socketFactoryProvider: SocketFactoryPro
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
-    private class PinnedX509TrustManager(private val expectedPin: ParsedPin?) : X509TrustManager {
+    internal class PinnedX509TrustManager(private val expectedPin: ParsedPin?) : X509TrustManager {
         @Volatile
         var rejection: HandshakeRejection? = null
             private set
+
+        fun resetRejection() {
+            rejection = null
+        }
 
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?): Unit =
             throw CertificateException("Client certificate authentication is not used.")

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -48,10 +49,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.foldslice.app.data.SavedOrcaProfile
@@ -775,8 +779,23 @@ private fun IntStepperRow(
     onChange: (Int) -> Unit,
 ) {
     val isModified = key in cb.filter.modifiedKeys
-    var draft by remember(value) { mutableStateOf(value.toString()) }
-    LaunchedEffect(value) { draft = value.toString() }
+    val focusManager = LocalFocusManager.current
+    var isFocused by remember { mutableStateOf(false) }
+    var draft by remember(key) { mutableStateOf(value.toString()) }
+    LaunchedEffect(value, isFocused) {
+        if (!isFocused) {
+            draft = value.toString()
+        }
+    }
+
+    fun commitDraft() {
+        val parsed = draft.trim().toIntOrNull()
+        val resolved = parsed?.coerceIn(spec.min, spec.max) ?: value
+        draft = resolved.toString()
+        if (resolved != value) {
+            onChange(resolved)
+        }
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -789,26 +808,51 @@ private fun IntStepperRow(
                 Text(helperText, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (isModified) ResetIconButton(key.displayName) { cb.onResetSetting(key) }
+        if (isModified) {
+            ResetIconButton(key.displayName) {
+                focusManager.clearFocus()
+                cb.onResetSetting(key)
+            }
+        }
         IconButton(
-            onClick = { onChange((value - spec.step).coerceIn(spec.min, spec.max)) },
+            onClick = {
+                val next = (value - spec.step).coerceIn(spec.min, spec.max)
+                draft = next.toString()
+                focusManager.clearFocus()
+                onChange(next)
+            },
             enabled = enabled && value > spec.min,
             modifier = Modifier.size(MIN_TOUCH).semantics { contentDescription = "Decrease ${key.displayName}" },
         ) { Icon(Icons.Rounded.Remove, contentDescription = null) }
         OutlinedTextField(
             value = draft,
-            onValueChange = { text ->
-                draft = text
-                text.toIntOrNull()?.let { parsed -> onChange(parsed.coerceIn(spec.min, spec.max)) }
-            },
+            onValueChange = { text -> draft = text },
             enabled = enabled,
             singleLine = true,
             suffix = if (spec.unit.isNotEmpty()) ({ Text(spec.unit) }) else null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.width(INPUT_WIDTH),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions =
+            KeyboardActions(
+                onDone = {
+                    commitDraft()
+                    focusManager.clearFocus()
+                },
+            ),
+            modifier =
+            Modifier.width(INPUT_WIDTH).onFocusChanged { focusState ->
+                if (isFocused && !focusState.isFocused) {
+                    commitDraft()
+                }
+                isFocused = focusState.isFocused
+            },
         )
         IconButton(
-            onClick = { onChange((value + spec.step).coerceIn(spec.min, spec.max)) },
+            onClick = {
+                val next = (value + spec.step).coerceIn(spec.min, spec.max)
+                draft = next.toString()
+                focusManager.clearFocus()
+                onChange(next)
+            },
             enabled = enabled && value < spec.max,
             modifier = Modifier.size(MIN_TOUCH).semantics { contentDescription = "Increase ${key.displayName}" },
         ) { Icon(Icons.Rounded.Add, contentDescription = null) }
@@ -818,9 +862,25 @@ private fun IntStepperRow(
 @Composable
 private fun DoubleStepperRow(key: SettingKey, value: Double, spec: DoubleSpec, cb: AdvCallbacks, onChange: (Double) -> Unit) {
     val isModified = key in cb.filter.modifiedKeys
-    val formatted = String.format(Locale.US, "%.${spec.decimals}f", value)
-    var draft by remember(formatted) { mutableStateOf(formatted) }
-    LaunchedEffect(formatted) { draft = formatted }
+    val focusManager = LocalFocusManager.current
+    fun formatValue(v: Double): String = String.format(Locale.US, "%.${spec.decimals}f", v)
+    val formatted = formatValue(value)
+    var isFocused by remember { mutableStateOf(false) }
+    var draft by remember(key) { mutableStateOf(formatted) }
+    LaunchedEffect(formatted, isFocused) {
+        if (!isFocused) {
+            draft = formatted
+        }
+    }
+
+    fun commitDraft() {
+        val parsed = draft.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+        val resolved = parsed?.coerceIn(spec.min, spec.max) ?: value
+        draft = formatValue(resolved)
+        if (kotlin.math.abs(resolved - value) > FLOAT_EPSILON) {
+            onChange(resolved)
+        }
+    }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -828,27 +888,50 @@ private fun DoubleStepperRow(key: SettingKey, value: Double, spec: DoubleSpec, c
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(modifier = Modifier.weight(1f)) { SettingLabel(key.displayName, isModified) }
-        if (isModified) ResetIconButton(key.displayName) { cb.onResetSetting(key) }
+        if (isModified) {
+            ResetIconButton(key.displayName) {
+                focusManager.clearFocus()
+                cb.onResetSetting(key)
+            }
+        }
         IconButton(
-            onClick = { onChange((value - spec.step).coerceIn(spec.min, spec.max)) },
+            onClick = {
+                val next = (value - spec.step).coerceIn(spec.min, spec.max)
+                draft = formatValue(next)
+                focusManager.clearFocus()
+                onChange(next)
+            },
             enabled = value > spec.min + FLOAT_EPSILON,
             modifier = Modifier.size(MIN_TOUCH).semantics { contentDescription = "Decrease ${key.displayName}" },
         ) { Icon(Icons.Rounded.Remove, contentDescription = null) }
         OutlinedTextField(
             value = draft,
-            onValueChange = { text ->
-                draft = text
-                text.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { parsed ->
-                    onChange(parsed.coerceIn(spec.min, spec.max))
-                }
-            },
+            onValueChange = { text -> draft = text },
             singleLine = true,
             suffix = if (spec.unit.isNotEmpty()) ({ Text(spec.unit, style = MaterialTheme.typography.labelSmall) }) else null,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.width(INPUT_WIDTH),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions =
+            KeyboardActions(
+                onDone = {
+                    commitDraft()
+                    focusManager.clearFocus()
+                },
+            ),
+            modifier =
+            Modifier.width(INPUT_WIDTH).onFocusChanged { focusState ->
+                if (isFocused && !focusState.isFocused) {
+                    commitDraft()
+                }
+                isFocused = focusState.isFocused
+            },
         )
         IconButton(
-            onClick = { onChange((value + spec.step).coerceIn(spec.min, spec.max)) },
+            onClick = {
+                val next = (value + spec.step).coerceIn(spec.min, spec.max)
+                draft = formatValue(next)
+                focusManager.clearFocus()
+                onChange(next)
+            },
             enabled = value < spec.max - FLOAT_EPSILON,
             modifier = Modifier.size(MIN_TOUCH).semantics { contentDescription = "Increase ${key.displayName}" },
         ) { Icon(Icons.Rounded.Add, contentDescription = null) }

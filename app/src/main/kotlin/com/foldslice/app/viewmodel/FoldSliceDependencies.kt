@@ -89,6 +89,8 @@ interface PreferencesStore {
     suspend fun deleteOrcaProfile(profileId: String)
 
     suspend fun recordRecentPlate(plate: RecentPlateSummary)
+
+    suspend fun savePrinterTelemetry(telemetry: com.foldslice.app.data.CachedPrinterTelemetry)
 }
 
 fun interface WidgetUpdater {
@@ -275,5 +277,9 @@ private class RealPreferencesStoreAdapter(private val repository: FoldSlicePrefe
 
     override suspend fun recordRecentPlate(plate: RecentPlateSummary) {
         repository.recordRecentPlate(plate)
+    }
+
+    override suspend fun savePrinterTelemetry(telemetry: com.foldslice.app.data.CachedPrinterTelemetry) {
+        repository.savePrinterTelemetry(telemetry)
     }
 }

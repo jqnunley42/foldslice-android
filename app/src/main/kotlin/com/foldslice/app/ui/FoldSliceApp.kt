@@ -36,7 +36,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.foldslice.app.R
 import com.foldslice.app.data.AppThemeMode
 import com.foldslice.app.data.SavedOrcaProfile
 import com.foldslice.app.security.SavedPrinterProfile
@@ -182,7 +184,7 @@ fun FoldSliceApp(
                 modifier =
                 Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 68.dp, start = 16.dp, end = 16.dp),
+                    .padding(top = if (state.isLayFlatPickMode) 136.dp else 68.dp, start = 16.dp, end = 16.dp),
             )
         }
     }
@@ -490,6 +492,7 @@ private fun ViewportCanvas(state: FoldSliceUiState, actions: FoldSliceActions, m
         onFacePickedForLayFlat = actions.onFacePickedForLayFlat,
         slotColorsHex = state.slotColorsHex,
         resetCameraTrigger = state.resetCameraTrigger,
+        contentDescription = stringResource(R.string.viewport_content_description),
         modifier = modifier,
     )
 }

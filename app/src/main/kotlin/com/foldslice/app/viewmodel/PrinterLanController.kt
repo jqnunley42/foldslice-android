@@ -35,17 +35,22 @@ class PrinterLanController(
             uiState.update { it.copy(snackbarMessage = "Host IP, Serial Number, and Access Code are required.") }
             return
         }
+        val existing = uiState.value.savedPrinterProfile
+        val endpointChanged =
+            existing != null &&
+                (!existing.host.trim().equals(normalized.host, ignoreCase = true) || existing.ftpsPort != normalized.ftpsPort)
+        val pinSafeProfile = if (endpointChanged) normalized.copy(approvedCertSha256Pin = null) else normalized
         scope.launch {
-            withContext(deps.dispatchers.io) { deps.credentialStore.savePrinterProfile(normalized) }
+            withContext(deps.dispatchers.io) { deps.credentialStore.savePrinterProfile(pinSafeProfile) }
             uiState.update {
                 it.copy(
-                    savedPrinterProfile = normalized,
+                    savedPrinterProfile = pinSafeProfile,
                     pendingDialog = PendingDialog.None,
-                    snackbarMessage = "Saved printer '${normalized.displayName}' securely.",
+                    snackbarMessage = "Saved printer '${pinSafeProfile.displayName}' securely.",
                 )
             }
             if (probeImmediately) {
-                probeCertificateFor(normalized, PendingLanAction.SAVE_AND_PROBE)
+                probeCertificateFor(pinSafeProfile, PendingLanAction.SAVE_AND_PROBE)
             }
         }
     }
@@ -111,6 +116,8 @@ class PrinterLanController(
             try {
                 val telemetry = deps.lanService.fetchTelemetrySnapshot(profile.toBambuPrinterConfig())
                 val cached = CachedPrinterTelemetry.fromTelemetry(profile.displayName, telemetry)
+                deps.preferencesStore.savePrinterTelemetry(cached)
+                runCatching { deps.widgetUpdater.refresh() }
                 uiState.update {
                     it.copy(
                         isRefreshingTelemetry = false,
@@ -244,11 +251,7 @@ class PrinterLanController(
                 try {
                     val bytes = withContext(deps.dispatchers.default) { deps.platePackager.packageToBytes(plate, objectsSnapshot) }
                     val remoteFileName = "${FoldSliceDomainHelpers.slugify(plate.plateName)}.gcode.3mf"
-                    val amsMapping =
-                        objectsSnapshot
-                            .map { (it.amsSlot1Based - 1).coerceAtLeast(0) }
-                            .distinct()
-                            .ifEmpty { listOf((plate.config.activeAmsSlot1Based - 1).coerceAtLeast(0)) }
+                    val amsMapping = FoldSliceDomainHelpers.buildAmsMapping(plate, objectsSnapshot)
 
                     deps.lanService
                         .sendJobToPrinter(

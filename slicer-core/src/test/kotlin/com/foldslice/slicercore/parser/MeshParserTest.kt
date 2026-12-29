@@ -252,6 +252,97 @@ class MeshParserTest {
         }
     }
 
+    @Test
+    fun `rejects 3MF fan-out-2 DAG bomb malformed UTF-8 zip names spoofed compressedSize and vertex or face caps`() {
+        // Fan-out-2 DAG with 60 empty objects causes 2^60 visits without global node-visit budget
+        val dagXml =
+            buildString {
+                append("""<?xml version="1.0" encoding="UTF-8"?>""")
+                append("""<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>""")
+                for (i in 0 until 60) {
+                    append("""<object id="$i" type="model"><components>""")
+                    append("""<component objectid="${i + 1}"/>""")
+                    append("""<component objectid="${i + 1}"/>""")
+                    append("</components></object>")
+                }
+                append("""<object id="60" type="model"><mesh><vertices/><triangles/></mesh></object>""")
+                append("""</resources><build><item objectid="0"/></build></model>""")
+            }.toByteArray(Charsets.UTF_8)
+        val dagZip = buildZip(mapOf("3D/3dmodel.model" to dagXml))
+        assertThrows<SlicerException.InvalidGeometry> {
+            MeshImportService.parse("dag_bomb.3mf", { ByteArrayInputStream(dagZip) })
+        }
+
+        // Invalid UTF-8 byte sequence in ZIP local entry name must map to MalformedFormat (not uncaught IAE)
+        val validModelZip = buildZip(mapOf("3D/3dmodel.model" to "<model/>".toByteArray(Charsets.UTF_8)))
+        val badUtf8Zip = validModelZip.copyOf()
+        val nameOffset = 30 // Local file header fixed size
+        badUtf8Zip[nameOffset] = 0xFF.toByte()
+        badUtf8Zip[nameOffset + 1] = 0xFE.toByte()
+        assertThrows<SlicerException.MalformedFormat> {
+            MeshImportService.parse("bad_utf8.3mf", { ByteArrayInputStream(badUtf8Zip) })
+        }
+
+        // Spoofed large compressedSize in ZIP local file header must still be caught as ZipBombDetected
+        val rawBomb = buildZip(mapOf("3D/3dmodel.model" to ByteArray(512_000) { 'A'.code.toByte() }), level = Deflater.BEST_COMPRESSION)
+        val spoofedBomb = rawBomb.copyOf()
+        val headerBuf = ByteBuffer.wrap(spoofedBomb).order(ByteOrder.LITTLE_ENDIAN)
+        // Clear bit 3 (data descriptor) if unset and write huge compressedSize at offset 18
+        headerBuf.putInt(18, 10_000_000)
+        assertThrows<SlicerException.ZipBombDetected> {
+            MeshImportService.parse("spoofed_bomb.3mf", { ByteArrayInputStream(spoofedBomb) })
+        }
+
+        // OBJ vertex and face record caps enforced before TriangleCollector
+        val manyVerticesObj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nv 1 1 0\nf 1 2 3\n".toByteArray(Charsets.UTF_8)
+        assertThrows<SlicerException.InvalidGeometry> {
+            ObjParser(maxVertices = 3).parse("verts.obj", ByteArrayInputStream(manyVerticesObj), null)
+        }
+        val manyFacesObj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\nf 1 2 3\nf 1 2 3\n".toByteArray(Charsets.UTF_8)
+        assertThrows<SlicerException.TriangleLimitExceeded> {
+            ObjParser(maxFaceRecords = 2).parse("faces.obj", ByteArrayInputStream(manyFacesObj), null)
+        }
+
+        // 3MF vertex and face record caps enforced during SAX parse
+        val tinyModelXml =
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+              <resources>
+                <object id="1" type="model"><mesh>
+                  <vertices>
+                    <vertex x="0" y="0" z="0"/>
+                    <vertex x="1" y="0" z="0"/>
+                    <vertex x="0" y="1" z="0"/>
+                    <vertex x="1" y="1" z="0"/>
+                  </vertices>
+                  <triangles>
+                    <triangle v1="0" v2="1" v3="2"/>
+                    <triangle v1="1" v2="3" v3="2"/>
+                    <triangle v1="0" v2="2" v3="3"/>
+                  </triangles>
+                </mesh></object>
+              </resources>
+            </model>
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+        val tinyModelZip = buildZip(mapOf("3D/3dmodel.model" to tinyModelXml))
+        assertThrows<SlicerException.InvalidGeometry> {
+            ThreeMfMeshParser(maxVertices = 3).parse("vcap.3mf", ByteArrayInputStream(tinyModelZip), null)
+        }
+        assertThrows<SlicerException.TriangleLimitExceeded> {
+            ThreeMfMeshParser(maxFaceRecords = 2).parse("fcap.3mf", ByteArrayInputStream(tinyModelZip), null)
+        }
+
+        // BOM-less UTF-16LE DTD payload is rejected
+        val utf16Xxe =
+            """<?xml version="1.0" encoding="UTF-16LE"?><!DOCTYPE foo [<!ENTITY xxe "x">]><model/>"""
+                .toByteArray(Charsets.UTF_16LE)
+        val utf16Zip = buildZip(mapOf("3D/3dmodel.model" to utf16Xxe))
+        assertThrows<SlicerException.MalformedFormat> {
+            MeshImportService.parse("utf16_xxe.3mf", { ByteArrayInputStream(utf16Zip) })
+        }
+    }
+
     private fun encodeBinaryStl(mesh: com.foldslice.slicercore.model.Mesh3D, header: String): ByteArray {
         val out = ByteBuffer.allocate(84 + 50 * mesh.triangleCount).order(ByteOrder.LITTLE_ENDIAN)
         val headerBytes = header.toByteArray(Charsets.US_ASCII)

@@ -56,9 +56,20 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
         )
 
     private val nextObjectId = AtomicInteger(1)
-    private val sliceCancelFlag = AtomicBoolean(false)
+    private var activeSliceCancelFlag: AtomicBoolean? = null
     private var sliceJob: Job? = null
+    private var pendingExportArtifact: ExportedArtifact? = null
     private var didBootstrapPreferences = false
+
+    fun setPendingExportArtifact(artifact: ExportedArtifact?) {
+        pendingExportArtifact = artifact
+    }
+
+    fun consumePendingExportArtifact(): ExportedArtifact? {
+        val artifact = pendingExportArtifact
+        pendingExportArtifact = null
+        return artifact
+    }
 
     init {
         loadInitialState()
@@ -192,6 +203,13 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                         snackbarMessage = "Permission denied reading '$fileName' (${error.javaClass.simpleName}).",
                     )
                 }
+            } catch (error: IllegalArgumentException) {
+                _uiState.update {
+                    it.copy(
+                        isBusyImportingMesh = false,
+                        snackbarMessage = "Malformed format or metadata in '$fileName' (${error.javaClass.simpleName}).",
+                    )
+                }
             }
         }
     }
@@ -216,27 +234,34 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
     }
 
     fun duplicateSelectedObject() {
-        _uiState.update { current ->
-            val target = current.selectedObject ?: return@update current
-            val copyObj =
-                MeshTransformOps.translate(
-                    target.copy(id = "obj_${nextObjectId.getAndIncrement()}", name = "${target.name} Copy"),
-                    dx = DUPLICATE_OFFSET_MM,
-                    dy = DUPLICATE_OFFSET_MM,
-                    dz = 0.0,
-                )
-            val combined = current.objects + copyObj
-            val arranged =
-                runCatching {
-                    AutoArranger.arrange(combined, current.activePrinter, current.activeConfig.hotendMode, AUTO_ARRANGE_SPACING_MM)
-                }.getOrDefault(combined)
-            current.copy(
-                objects = arranged,
-                selectedObjectId = copyObj.id,
-                slicedPlate = null,
-                showToolpathPreview = false,
-                selectedLayerIndex = 0,
+        val current = _uiState.value
+        val target = current.selectedObject ?: return
+        val copyObj =
+            MeshTransformOps.translate(
+                target.copy(id = "obj_${nextObjectId.getAndIncrement()}", name = "${target.name} Copy"),
+                dx = DUPLICATE_OFFSET_MM,
+                dy = DUPLICATE_OFFSET_MM,
+                dz = 0.0,
             )
+        val combined = current.objects + copyObj
+        val printer = current.activePrinter
+        val hotendMode = current.activeConfig.hotendMode
+        viewModelScope.launch {
+            val arranged =
+                withContext(deps.dispatchers.default) {
+                    runCatching {
+                        AutoArranger.arrange(combined, printer, hotendMode, AUTO_ARRANGE_SPACING_MM)
+                    }.getOrDefault(combined)
+                }
+            _uiState.update { state ->
+                state.copy(
+                    objects = arranged,
+                    selectedObjectId = copyObj.id,
+                    slicedPlate = null,
+                    showToolpathPreview = false,
+                    selectedLayerIndex = 0,
+                )
+            }
         }
     }
 
@@ -340,22 +365,29 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
     fun autoArrangePlate() {
         val current = _uiState.value
         if (current.objects.isEmpty()) return
-        try {
-            val arranged =
-                AutoArranger.arrange(current.objects, current.activePrinter, current.activeConfig.hotendMode, AUTO_ARRANGE_SPACING_MM)
-            _uiState.update {
-                it.copy(
-                    objects = arranged,
-                    slicedPlate = null,
-                    showToolpathPreview = false,
-                    selectedLayerIndex = 0,
-                    snackbarMessage = "Auto-arranged ${arranged.size} object${if (arranged.size == 1) "" else "s"}.",
-                )
+        val objectsSnapshot = current.objects
+        val printer = current.activePrinter
+        val hotendMode = current.activeConfig.hotendMode
+        viewModelScope.launch {
+            try {
+                val arranged =
+                    withContext(deps.dispatchers.default) {
+                        AutoArranger.arrange(objectsSnapshot, printer, hotendMode, AUTO_ARRANGE_SPACING_MM)
+                    }
+                _uiState.update {
+                    it.copy(
+                        objects = arranged,
+                        slicedPlate = null,
+                        showToolpathPreview = false,
+                        selectedLayerIndex = 0,
+                        snackbarMessage = "Auto-arranged ${arranged.size} object${if (arranged.size == 1) "" else "s"}.",
+                    )
+                }
+            } catch (error: SlicerException.OutOfPrintableBounds) {
+                _uiState.update { it.copy(snackbarMessage = error.message ?: "Objects exceed printable build plate bounds.") }
+            } catch (error: SlicerException.InvalidGeometry) {
+                _uiState.update { it.copy(snackbarMessage = error.message ?: "Unable to arrange objects.") }
             }
-        } catch (error: SlicerException.OutOfPrintableBounds) {
-            _uiState.update { it.copy(snackbarMessage = error.message ?: "Objects exceed printable build plate bounds.") }
-        } catch (error: SlicerException.InvalidGeometry) {
-            _uiState.update { it.copy(snackbarMessage = error.message ?: "Unable to arrange objects.") }
         }
     }
 
@@ -393,7 +425,8 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
             showMessage("Fix custom G-code validation errors before slicing.")
             return
         }
-        sliceCancelFlag.set(false)
+        val jobCancelFlag = AtomicBoolean(false)
+        activeSliceCancelFlag = jobCancelFlag
         val plateName = current.currentPlateName
         val objectsSnapshot = current.objects
         val configSnapshot = current.activeConfig
@@ -409,14 +442,20 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                                 plateName = plateName,
                                 objects = objectsSnapshot,
                                 config = configSnapshot,
-                                isCancelled = { sliceCancelFlag.get() },
+                                isCancelled = { jobCancelFlag.get() },
                                 onProgress = { fraction, stage ->
-                                    _uiState.update { state ->
-                                        state.copy(sliceProgressFraction = fraction.coerceIn(0f, 1f), sliceProgressStage = stage)
+                                    if (!jobCancelFlag.get()) {
+                                        _uiState.update { state ->
+                                            state.copy(sliceProgressFraction = fraction.coerceIn(0f, 1f), sliceProgressStage = stage)
+                                        }
                                     }
                                 },
                             )
                         }
+                    if (activeSliceCancelFlag !== jobCancelFlag || jobCancelFlag.get()) {
+                        return@launch
+                    }
+                    activeSliceCancelFlag = null
                     _uiState.update { state ->
                         state.copy(
                             isSlicing = false,
@@ -439,32 +478,42 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                     deps.preferencesStore.recordRecentPlate(summary)
                     runCatching { deps.widgetUpdater.refresh() }
                 } catch (_: SlicerException.Cancelled) {
-                    _uiState.update {
-                        it.copy(
-                            isSlicing = false,
-                            sliceProgressFraction = 0f,
-                            sliceProgressStage = "",
-                            snackbarMessage = "Slicing cancelled.",
-                        )
+                    if (activeSliceCancelFlag === jobCancelFlag) {
+                        activeSliceCancelFlag = null
+                        _uiState.update {
+                            it.copy(
+                                isSlicing = false,
+                                sliceProgressFraction = 0f,
+                                sliceProgressStage = "",
+                                snackbarMessage = "Slicing cancelled.",
+                            )
+                        }
                     }
                 } catch (cancelled: CancellationException) {
-                    _uiState.update { it.copy(isSlicing = false, sliceProgressFraction = 0f, sliceProgressStage = "") }
+                    if (activeSliceCancelFlag === jobCancelFlag) {
+                        activeSliceCancelFlag = null
+                        _uiState.update { it.copy(isSlicing = false, sliceProgressFraction = 0f, sliceProgressStage = "") }
+                    }
                     throw cancelled
                 } catch (error: SlicerException) {
-                    _uiState.update {
-                        it.copy(
-                            isSlicing = false,
-                            sliceProgressFraction = 0f,
-                            sliceProgressStage = "",
-                            snackbarMessage = error.message ?: "Slicing failed.",
-                        )
+                    if (activeSliceCancelFlag === jobCancelFlag) {
+                        activeSliceCancelFlag = null
+                        _uiState.update {
+                            it.copy(
+                                isSlicing = false,
+                                sliceProgressFraction = 0f,
+                                sliceProgressStage = "",
+                                snackbarMessage = error.message ?: "Slicing failed.",
+                            )
+                        }
                     }
                 }
             }
     }
 
     fun cancelSlice() {
-        sliceCancelFlag.set(true)
+        activeSliceCancelFlag?.set(true)
+        activeSliceCancelFlag = null
         sliceJob?.cancel()
         sliceJob = null
         _uiState.update {
@@ -519,47 +568,55 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
     }
 
     private fun addMeshesToPlate(meshes: List<Mesh3D>, sourceLabel: String) {
-        _uiState.update { current ->
-            val printer = current.activePrinter
-            val hotendMode = current.activeConfig.hotendMode
-            val defaultSlot = current.activeConfig.activeAmsSlot1Based
-            val defaultHotend = if (printer.isDualNozzle && hotendMode == HotendMode.RIGHT) 1 else 0
-            val added =
-                meshes.mapIndexed { idx, mesh ->
-                    val rawObj =
-                        PlateObject(
-                            id = "obj_${nextObjectId.getAndIncrement()}",
-                            name = mesh.name.ifBlank { "$sourceLabel ${idx + 1}" },
-                            mesh = mesh,
-                            transform = printer.defaultSpawnTransform(hotendMode),
-                            amsSlot1Based = defaultSlot,
-                            hotendIndex = defaultHotend,
-                        )
-                    MeshTransformOps.centerOnPlate(MeshTransformOps.dropToBed(rawObj), printer, hotendMode)
+        val current = _uiState.value
+        val printer = current.activePrinter
+        val hotendMode = current.activeConfig.hotendMode
+        val defaultSlot = current.activeConfig.activeAmsSlot1Based
+        val defaultHotend = if (printer.isDualNozzle && hotendMode == HotendMode.RIGHT) 1 else 0
+        val existingObjects = current.objects
+        viewModelScope.launch {
+            val (added, arranged) =
+                withContext(deps.dispatchers.default) {
+                    val created =
+                        meshes.mapIndexed { idx, mesh ->
+                            val rawObj =
+                                PlateObject(
+                                    id = "obj_${nextObjectId.getAndIncrement()}",
+                                    name = mesh.name.ifBlank { "$sourceLabel ${idx + 1}" },
+                                    mesh = mesh,
+                                    transform = printer.defaultSpawnTransform(hotendMode),
+                                    amsSlot1Based = defaultSlot,
+                                    hotendIndex = defaultHotend,
+                                )
+                            MeshTransformOps.centerOnPlate(MeshTransformOps.dropToBed(rawObj), printer, hotendMode)
+                        }
+                    val updatedList = existingObjects + created
+                    val packed =
+                        if (updatedList.size > 1) {
+                            runCatching {
+                                AutoArranger.arrange(
+                                    updatedList,
+                                    printer,
+                                    hotendMode,
+                                    AUTO_ARRANGE_SPACING_MM,
+                                )
+                            }.getOrDefault(updatedList)
+                        } else {
+                            updatedList
+                        }
+                    created to packed
                 }
-            val updatedList = current.objects + added
-            val arranged =
-                if (updatedList.size > 1) {
-                    runCatching {
-                        AutoArranger.arrange(
-                            updatedList,
-                            printer,
-                            hotendMode,
-                            AUTO_ARRANGE_SPACING_MM,
-                        )
-                    }.getOrDefault(updatedList)
-                } else {
-                    updatedList
-                }
-            current.copy(
-                objects = arranged,
-                selectedObjectId = added.lastOrNull()?.id ?: current.selectedObjectId,
-                slicedPlate = null,
-                showToolpathPreview = false,
-                selectedLayerIndex = 0,
-                isLayFlatPickMode = false,
-                snackbarMessage = "Loaded ${added.size} object${if (added.size == 1) "" else "s"} from $sourceLabel.",
-            )
+            _uiState.update { state ->
+                state.copy(
+                    objects = arranged,
+                    selectedObjectId = added.lastOrNull()?.id ?: state.selectedObjectId,
+                    slicedPlate = null,
+                    showToolpathPreview = false,
+                    selectedLayerIndex = 0,
+                    isLayFlatPickMode = false,
+                    snackbarMessage = "Loaded ${added.size} object${if (added.size == 1) "" else "s"} from $sourceLabel.",
+                )
+            }
         }
     }
 

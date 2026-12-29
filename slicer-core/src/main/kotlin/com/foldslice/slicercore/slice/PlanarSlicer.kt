@@ -80,7 +80,7 @@ object PlanarSlicer {
         if (schedule.isEmpty() || mesh.triangles.isEmpty()) {
             return List(schedule.size) { emptyList() }
         }
-        val buckets = buildZBuckets(mesh.triangles, schedule)
+        val buckets = buildZBuckets(mesh.triangles, schedule, config.layerHeightMm.coerceAtLeast(0.04))
         return List(schedule.size) { layerIdx ->
             val spec = schedule[layerIdx]
             val segs = intersectBucket(buckets[layerIdx], spec.zPlaneMm)
@@ -220,10 +220,14 @@ object PlanarSlicer {
         return loops
     }
 
-    private fun buildZBuckets(triangles: List<Triangle>, schedule: List<LayerSliceSpec>): Array<MutableList<Triangle>> {
+    private fun buildZBuckets(
+        triangles: List<Triangle>,
+        schedule: List<LayerSliceSpec>,
+        normalLayerHeightMm: Double,
+    ): Array<MutableList<Triangle>> {
         val buckets = Array(schedule.size) { mutableListOf<Triangle>() }
         val firstZ = schedule.first().zPlaneMm
-        val stepZ = if (schedule.size >= 2) schedule[1].zPlaneMm - schedule[0].zPlaneMm else 1.0
+        val stepZ = normalLayerHeightMm.coerceAtLeast(0.04)
         val secondZ = if (schedule.size >= 2) schedule[1].zPlaneMm else firstZ
 
         for (tri in triangles) {
@@ -233,16 +237,16 @@ object PlanarSlicer {
                 continue
             }
             val startIdx =
-                if (minZ <= firstZ) {
+                if (minZ <= firstZ + PLANE_VERTEX_EPS_MM) {
                     0
                 } else {
-                    (1 + floor((minZ - secondZ) / stepZ).toInt()).coerceIn(0, schedule.lastIndex)
+                    (1 + floor((minZ - PLANE_VERTEX_EPS_MM - secondZ) / stepZ).toInt()).coerceIn(0, schedule.lastIndex)
                 }
             val endIdx =
-                if (maxZ < secondZ) {
+                if (maxZ < secondZ - PLANE_VERTEX_EPS_MM) {
                     0
                 } else {
-                    (1 + ceil((maxZ - secondZ) / stepZ).toInt()).coerceIn(0, schedule.lastIndex)
+                    (1 + ceil((maxZ + PLANE_VERTEX_EPS_MM - secondZ) / stepZ).toInt()).coerceIn(0, schedule.lastIndex)
                 }
             for (idx in startIdx..endIdx) {
                 val zPlane = schedule[idx].zPlaneMm

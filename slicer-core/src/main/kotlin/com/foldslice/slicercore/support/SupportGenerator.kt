@@ -3,6 +3,7 @@ package com.foldslice.slicercore.support
 import com.foldslice.slicercore.model.BoundingBox3
 import com.foldslice.slicercore.model.Mesh3D
 import com.foldslice.slicercore.model.SlicerConfig
+import com.foldslice.slicercore.model.SlicerException
 import com.foldslice.slicercore.model.SupportMode
 import com.foldslice.slicercore.model.Triangle
 import com.foldslice.slicercore.model.Vec2
@@ -45,7 +46,9 @@ object SupportGenerator {
         combinedLayerRegions: List<List<PolygonRegion2D>>,
         printableBounds: BoundingBox3,
         config: SlicerConfig,
+        isCancelled: () -> Boolean = { false },
     ): Map<Int, LayerSupportPaths> {
+        checkCancelled(isCancelled)
         if (config.supportMode == SupportMode.OFF || schedule.size <= 1 || meshes.isEmpty()) {
             return emptyMap()
         }
@@ -66,6 +69,7 @@ object SupportGenerator {
                 zGap = zGap,
                 xySep = xySep,
                 buildPlateOnly = config.supportBuildPlateOnly,
+                isCancelled = isCancelled,
             )
         if (overhangs.isEmpty()) {
             return emptyMap()
@@ -81,6 +85,7 @@ object SupportGenerator {
                     printableBounds = printableBounds,
                     config = config,
                     xySep = xySep,
+                    isCancelled = isCancelled,
                 )
             SupportMode.TREE ->
                 generateTreeSupports(
@@ -90,7 +95,14 @@ object SupportGenerator {
                     printableBounds = printableBounds,
                     config = config,
                     xySep = xySep,
+                    isCancelled = isCancelled,
                 )
+        }
+    }
+
+    private fun checkCancelled(isCancelled: () -> Boolean) {
+        if (isCancelled()) {
+            throw SlicerException.Cancelled()
         }
     }
 
@@ -103,10 +115,13 @@ object SupportGenerator {
         zGap: Double,
         xySep: Double,
         buildPlateOnly: Boolean,
+        isCancelled: () -> Boolean,
     ): List<OverhangSample> {
         val samples = mutableListOf<OverhangSample>()
         for (mesh in meshes) {
+            checkCancelled(isCancelled)
             for (tri in mesh.triangles) {
+                checkCancelled(isCancelled)
                 val isOverhangCandidate = tri.maxZ > firstLayerH + FIRST_LAYER_CLEAR_MM && tri.unitNormal.z < -minDownComponent
                 if (isOverhangCandidate) {
                     collectTriangleOverhangSamples(tri, schedule, combinedLayerRegions, zGap, xySep, buildPlateOnly, samples)
@@ -168,6 +183,7 @@ object SupportGenerator {
         printableBounds: BoundingBox3,
         config: SlicerConfig,
         xySep: Double,
+        isCancelled: () -> Boolean,
     ): Map<Int, LayerSupportPaths> {
         val cellMap = mutableMapOf<CellKey, CellSpan>()
         for (sample in overhangs) {
@@ -193,6 +209,7 @@ object SupportGenerator {
         val out = linkedMapOf<Int, LayerSupportPaths>()
 
         for (layerIdx in schedule.indices) {
+            checkCancelled(isCancelled)
             val bodyCells = mutableListOf<CellKey>()
             val interfaceCells = mutableListOf<CellKey>()
             for ((key, span) in cellMap) {
@@ -306,6 +323,7 @@ object SupportGenerator {
         printableBounds: BoundingBox3,
         config: SlicerConfig,
         xySep: Double,
+        isCancelled: () -> Boolean,
     ): Map<Int, LayerSupportPaths> {
         val tipsByLayer = groupTreeTipsByLayer(overhangs)
         val maxLayer = tipsByLayer.keys.maxOrNull() ?: return emptyMap()
@@ -314,6 +332,7 @@ object SupportGenerator {
         val out = linkedMapOf<Int, LayerSupportPaths>()
 
         for (layerIdx in maxLayer downTo 0) {
+            checkCancelled(isCancelled)
             val modelRegions = regionsByLayer[layerIdx]
             val layerH = schedule[layerIdx].layerHeightMm
 
@@ -471,8 +490,15 @@ object SupportGenerator {
             if (signedDist >= minClearance) {
                 continue
             }
-            val nearest = Polygon2D.nearestPointOnPolygon(cur, region.outer).first
-            var dir = cur - nearest
+            var (nearest, bestDist) = Polygon2D.nearestPointOnPolygon(cur, region.outer)
+            for (hole in region.holes) {
+                val (holeNearest, holeDist) = Polygon2D.nearestPointOnPolygon(cur, hole)
+                if (holeDist < bestDist) {
+                    bestDist = holeDist
+                    nearest = holeNearest
+                }
+            }
+            var dir = if (signedDist < 0.0) nearest - cur else cur - nearest
             if (dir.lengthSquared < PUSH_DIR_EPS_SQ) {
                 dir = Vec2(cur.x - region.bounds.centerX, cur.y - region.bounds.centerY)
             }

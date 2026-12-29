@@ -329,5 +329,38 @@ class OrcaProfileManagerTest {
         assertTrue(result.warnings.any { it.contains("NonExistent Vendor Preset") })
     }
 
+    @Test
+    fun detectsCaseInsensitiveInheritanceCycleAndClampsExtremeLoopAndLayerCounts() {
+        val library =
+            mapOf(
+                "NodeA" to parseObj("""{"name":"NodeA","inherits":"nodeB"}"""),
+                "nodeB" to parseObj("""{"name":"nodeB","inherits":"NODEA"}"""),
+            )
+        val ex =
+            assertThrows(ProfileImportException.InheritanceCycle::class.java) {
+                OrcaProfileManager.importProfile(library.getValue("NodeA"), library = library)
+            }
+        assertEquals(listOf("NodeA", "nodeB", "NODEA"), ex.chain)
+
+        val extremeJson =
+            """
+            {
+              "name": "ExtremeValues",
+              "type": "process",
+              "wall_loops": 999999,
+              "top_shell_layers": 50000,
+              "bottom_shell_layers": 50000,
+              "support_interface_top_layers": 1000,
+              "skirt_loops": 5000
+            }
+            """.trimIndent()
+        val result = OrcaProfileManager.importProfileJson(extremeJson)
+        assertEquals(50, result.config.wallLoops)
+        assertEquals(100, result.config.topShellLayers)
+        assertEquals(100, result.config.bottomShellLayers)
+        assertEquals(20, result.config.supportInterfaceLayers)
+        assertEquals(20, result.config.skirtLoops)
+    }
+
     private fun parseObj(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
 }

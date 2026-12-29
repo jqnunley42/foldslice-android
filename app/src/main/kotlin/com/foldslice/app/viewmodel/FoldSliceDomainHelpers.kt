@@ -213,7 +213,29 @@ internal object FoldSliceDomainHelpers {
         val bytesB = ServerCertificateInfo.normalizePin(b)
         MessageDigest.isEqual(bytesA, bytesB)
     } catch (_: IllegalArgumentException) {
-        a.trim().uppercase(Locale.ROOT) == b.trim().uppercase(Locale.ROOT)
+        false
+    }
+
+    /**
+     * Builds the positional 0-based `ams_mapping` array matching 1-based `<filament id="N">`
+     * entries in `slice_info.config`, filling unused filament positions with `-1`.
+     */
+    fun buildAmsMapping(
+        plate: com.foldslice.slicercore.model.SlicedPlate,
+        objects: List<com.foldslice.slicercore.model.PlateObject>,
+    ): List<Int> {
+        val usedSlots1Based =
+            plate.summary.slotUsages
+                .map { it.slot1Based }
+                .filter { it >= 1 }
+                .ifEmpty { objects.map { it.amsSlot1Based.coerceAtLeast(1) } }
+                .ifEmpty { listOf(plate.config.activeAmsSlot1Based.coerceAtLeast(1)) }
+                .toSet()
+        val maxSlot = usedSlots1Based.max()
+        return List(maxSlot) { index ->
+            val slot1Based = index + 1
+            if (slot1Based in usedSlots1Based) slot1Based - 1 else -1
+        }
     }
 
     fun slugify(raw: String): String {

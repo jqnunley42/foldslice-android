@@ -49,6 +49,7 @@ class BambuMqttClient(
     private val pingIntervalMs: Long = DEFAULT_PING_INTERVAL_MS,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val json: Json = Json { ignoreUnknownKeys = true },
+    private val monotonicClockMs: () -> Long = { System.nanoTime() / NANOS_PER_MS },
 ) {
     private val sequenceCounter = AtomicInteger(1)
     private val secureRandom = SecureRandom()
@@ -77,42 +78,50 @@ class BambuMqttClient(
         try {
             val session = openAuthenticatedSession(config, connectTimeoutMs, socketTracker)
             sslSocket = session.socket
+            val effectivePingIntervalMs =
+                if (keepAliveSeconds > 0) {
+                    minOf(pingIntervalMs, (keepAliveSeconds.toLong() * MS_PER_SECOND) / 2L)
+                        .coerceAtLeast(MIN_SOCKET_TIMEOUT_MS.toLong())
+                } else {
+                    pingIntervalMs
+                }
             val readTimeoutMs =
-                minOf(ioTimeoutMs.toLong(), pingIntervalMs)
+                minOf(ioTimeoutMs.toLong(), effectivePingIntervalMs)
                     .coerceAtLeast(MIN_SOCKET_TIMEOUT_MS.toLong())
                     .toInt()
             session.socket.soTimeout = readTimeoutMs
 
             subscribeAndRequestPushAll(session, reportTopic, requestTopic)
             var latest = BambuPrinterTelemetry.empty(updatedAtEpochMs = clockMs())
-            var lastPingSentMs = clockMs()
+            var lastClientPacketMonoMs = monotonicClockMs()
             var awaitingPingResp = false
 
             while (currentCoroutineContext().isActive) {
+                val preReadNow = monotonicClockMs()
+                val preElapsed = preReadNow - lastClientPacketMonoMs
+                if (awaitingPingResp && preElapsed >= ioTimeoutMs.toLong()) {
+                    throw BambuLanException.TransportIoError(
+                        "Timed out waiting for MQTT PINGRESP from ${config.host}:${config.mqttsPort}.",
+                    )
+                }
+                if (!awaitingPingResp && preElapsed >= effectivePingIntervalMs) {
+                    MqttCodec.writePacket(session.output, MqttPacket.PingReq)
+                    lastClientPacketMonoMs = preReadNow
+                    awaitingPingResp = true
+                    session.socket.soTimeout = ioTimeoutMs.coerceAtLeast(MIN_SOCKET_TIMEOUT_MS)
+                } else {
+                    val targetInterval = if (awaitingPingResp) ioTimeoutMs.toLong() else effectivePingIntervalMs
+                    val remaining =
+                        (targetInterval - preElapsed)
+                            .coerceAtLeast(MIN_SOCKET_TIMEOUT_MS.toLong())
+                            .coerceAtMost(ioTimeoutMs.toLong())
+                    session.socket.soTimeout = remaining.toInt()
+                }
+
                 val packet =
                     try {
                         MqttCodec.readPacket(session.input)
-                    } catch (timeout: SocketTimeoutException) {
-                        val now = clockMs()
-                        val elapsed = now - lastPingSentMs
-                        if (awaitingPingResp && elapsed >= ioTimeoutMs.toLong()) {
-                            throw BambuLanException.TransportIoError(
-                                "Timed out waiting for MQTT PINGRESP from ${config.host}:${config.mqttsPort}.",
-                                timeout,
-                            )
-                        }
-                        if (!awaitingPingResp && elapsed >= pingIntervalMs) {
-                            MqttCodec.writePacket(session.output, MqttPacket.PingReq)
-                            lastPingSentMs = now
-                            awaitingPingResp = true
-                            session.socket.soTimeout = ioTimeoutMs.coerceAtLeast(MIN_SOCKET_TIMEOUT_MS)
-                        } else if (!awaitingPingResp) {
-                            val remaining =
-                                (pingIntervalMs - elapsed)
-                                    .coerceAtLeast(MIN_SOCKET_TIMEOUT_MS.toLong())
-                                    .coerceAtMost(ioTimeoutMs.toLong())
-                            session.socket.soTimeout = remaining.toInt()
-                        }
+                    } catch (_: SocketTimeoutException) {
                         continue
                     }
 
@@ -127,7 +136,9 @@ class BambuMqttClient(
                         session.socket.soTimeout = readTimeoutMs
                     }
                     is MqttPacket.Publish -> {
-                        handleInboundPubAck(session.output, packet)
+                        if (handleInboundPubAck(session.output, packet)) {
+                            lastClientPacketMonoMs = monotonicClockMs()
+                        }
                         if (packet.topic == reportTopic) {
                             val updated =
                                 parseTelemetryUpdate(
@@ -463,10 +474,12 @@ class BambuMqttClient(
         }
     }
 
-    private fun handleInboundPubAck(output: OutputStream, packet: MqttPacket.Publish) {
+    private fun handleInboundPubAck(output: OutputStream, packet: MqttPacket.Publish): Boolean {
         if (packet.qos == 1 && packet.packetId != null) {
             MqttCodec.writePacket(output, MqttPacket.PubAck(packet.packetId))
+            return true
         }
+        return false
     }
 
     private fun applyRemainingTimeout(socket: SSLSocket, deadlineMs: Long, totalTimeoutMs: Long) {
@@ -527,6 +540,8 @@ class BambuMqttClient(
         private const val CLIENT_ID_RANDOM_BYTES = 4
         private const val INITIAL_PACKET_ID = 1
         private const val MIN_SOCKET_TIMEOUT_MS = 50
+        private const val MS_PER_SECOND = 1_000L
+        private const val NANOS_PER_MS = 1_000_000L
         private const val MAX_KEEP_ALIVE_SECONDS = 65_535
         private const val HEX_RADIX = 16
         private const val BYTE_MASK = 0xFF

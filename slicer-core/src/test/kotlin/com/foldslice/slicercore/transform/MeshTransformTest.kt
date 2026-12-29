@@ -86,6 +86,44 @@ class MeshTransformTest {
     }
 
     @Test
+    fun `layFlatOnFace aligns face normal to negative Z under positive and reflected non-uniform scale`() {
+        val arch = DemoMeshes.overhangTestArch()
+        val slopeIndex =
+            arch.triangles.indexOfFirst { tri ->
+                val nz = tri.unitNormal.z
+                nz < -0.68 && nz > -0.73
+            }
+        assertTrue("Expected a 45-degree slope face on overhangTestArch", slopeIndex >= 0)
+
+        for (scale in listOf(Triple(100.0, 150.0, 80.0), Triple(-100.0, 150.0, 80.0))) {
+            val obj =
+                PlateObject(
+                    id = "scaled-arch",
+                    name = "ScaledArch",
+                    mesh = arch,
+                    transform =
+                    Transform3D(
+                        translationX = 120.0,
+                        translationY = 120.0,
+                        translationZ = 18.0,
+                        rotationXDeg = 12.0,
+                        rotationYDeg = 15.0,
+                        rotationZDeg = 27.0,
+                        scaleXPercent = scale.first,
+                        scaleYPercent = scale.second,
+                        scaleZPercent = scale.third,
+                    ),
+                )
+            val flattened = MeshTransformOps.layFlatOnFace(obj, slopeIndex)
+            val finalNormal = flattened.transformedMesh().triangles[slopeIndex].unitNormal
+            assertEquals("scale=$scale nx", 0.0, finalNormal.x, 1e-4)
+            assertEquals("scale=$scale ny", 0.0, finalNormal.y, 1e-4)
+            assertEquals("scale=$scale nz", -1.0, finalNormal.z, 1e-4)
+            assertEquals("scale=$scale minZ", 0.0, flattened.worldBounds().min.z, 1e-4)
+        }
+    }
+
+    @Test
     fun `AutoArranger packs objects inside H2C dual overlap bounds without overlap and rejects overflow`() {
         val cube = DemoMeshes.calibrationCube20mm()
         val objects =

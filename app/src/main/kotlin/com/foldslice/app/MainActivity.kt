@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.foldslice.app.network.WifiNetworkSocketBinder
 import com.foldslice.app.ui.FoldSliceActions
@@ -30,6 +31,9 @@ import com.foldslice.app.viewmodel.ExportedArtifact
 import com.foldslice.app.viewmodel.FoldSliceDependencies
 import com.foldslice.app.viewmodel.FoldSliceUiEvent
 import com.foldslice.app.viewmodel.FoldSliceViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
@@ -40,7 +44,6 @@ private const val JSON_READ_BUFFER_BYTES = 8192
 
 class MainActivity : ComponentActivity() {
     private lateinit var socketBinder: WifiNetworkSocketBinder
-    private var pendingExportArtifact: ExportedArtifact? = null
 
     private val viewModel: FoldSliceViewModel by viewModels {
         object : ViewModelProvider.Factory {
@@ -194,33 +197,39 @@ class MainActivity : ComponentActivity() {
     )
 
     private fun handleMeshDocumentPicked(uri: Uri) {
-        val (displayName, declaredSize) = queryDisplayNameAndSize(uri)
-        val safeFileName = displayName ?: uri.lastPathSegment ?: "model.stl"
-        viewModel.importMeshStream(
-            fileName = safeFileName,
-            declaredSizeBytes = declaredSize,
-            inputProvider = {
-                contentResolver.openInputStream(uri)
-                    ?: throw IOException("Unable to open selected document stream.")
-            },
-        )
+        lifecycleScope.launch {
+            val (displayName, declaredSize) = withContext(Dispatchers.IO) { queryDisplayNameAndSize(uri) }
+            val safeFileName = displayName ?: uri.lastPathSegment ?: "model.stl"
+            viewModel.importMeshStream(
+                fileName = safeFileName,
+                declaredSizeBytes = declaredSize,
+                inputProvider = {
+                    contentResolver.openInputStream(uri)
+                        ?: throw IOException("Unable to open selected document stream.")
+                },
+            )
+        }
     }
 
     private fun handleOrcaJsonPicked(uri: Uri) {
-        try {
-            val bytes =
-                contentResolver.openInputStream(uri)?.use { stream ->
-                    readBoundedBytes(stream, MAX_JSON_PROFILE_BYTES + 1)
-                } ?: throw IOException("Unable to open selected JSON profile.")
-            if (bytes.size > MAX_JSON_PROFILE_BYTES) {
-                viewModel.showMessage("Profile JSON exceeds the 2 MB size limit.")
-                return
+        lifecycleScope.launch {
+            try {
+                val bytes =
+                    withContext(Dispatchers.IO) {
+                        contentResolver.openInputStream(uri)?.use { stream ->
+                            readBoundedBytes(stream, MAX_JSON_PROFILE_BYTES + 1)
+                        } ?: throw IOException("Unable to open selected JSON profile.")
+                    }
+                if (bytes.size > MAX_JSON_PROFILE_BYTES) {
+                    viewModel.showMessage("Profile JSON exceeds the 2 MB size limit.")
+                    return@launch
+                }
+                viewModel.configOps.importOrcaProfileJson(bytes.toString(Charsets.UTF_8))
+            } catch (error: IOException) {
+                viewModel.showMessage("Unable to read JSON profile (${error.javaClass.simpleName}).")
+            } catch (error: SecurityException) {
+                viewModel.showMessage("Permission denied reading JSON profile (${error.javaClass.simpleName}).")
             }
-            viewModel.configOps.importOrcaProfileJson(bytes.toString(Charsets.UTF_8))
-        } catch (error: IOException) {
-            viewModel.showMessage("Unable to read JSON profile (${error.javaClass.simpleName}).")
-        } catch (error: SecurityException) {
-            viewModel.showMessage("Permission denied reading JSON profile (${error.javaClass.simpleName}).")
         }
     }
 
@@ -241,7 +250,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchCreateDocument(artifact: ExportedArtifact) {
-        pendingExportArtifact = artifact
+        viewModel.setPendingExportArtifact(artifact)
         try {
             when (artifact.target) {
                 ExportTarget.GCODE_3MF -> create3mfLauncher.launch(artifact.fileName)
@@ -249,53 +258,64 @@ class MainActivity : ComponentActivity() {
                 ExportTarget.ORCA_JSON -> createJsonLauncher.launch(artifact.fileName)
             }
         } catch (error: ActivityNotFoundException) {
-            pendingExportArtifact = null
+            viewModel.consumePendingExportArtifact()
             viewModel.showMessage("No document picker available (${error.javaClass.simpleName}).")
         }
     }
 
     private fun writePendingArtifactTo(uri: Uri?) {
-        val artifact = pendingExportArtifact
-        pendingExportArtifact = null
+        val artifact = viewModel.consumePendingExportArtifact()
         if (uri == null || artifact == null) {
             return
         }
-        try {
-            contentResolver.openOutputStream(uri)?.use { out ->
-                out.write(artifact.bytes)
-                out.flush()
-            } ?: throw IOException("Output stream unavailable.")
-            viewModel.showMessage("Saved ${artifact.fileName}.")
-        } catch (error: IOException) {
-            viewModel.showMessage("Failed to save ${artifact.fileName} (${error.javaClass.simpleName}).")
-        } catch (error: SecurityException) {
-            viewModel.showMessage("Write permission denied for ${artifact.fileName} (${error.javaClass.simpleName}).")
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(artifact.bytes)
+                        out.flush()
+                    } ?: throw IOException("Output stream unavailable.")
+                }
+                viewModel.showMessage("Saved ${artifact.fileName}.")
+            } catch (error: IOException) {
+                viewModel.showMessage("Failed to save ${artifact.fileName} (${error.javaClass.simpleName}).")
+            } catch (error: SecurityException) {
+                viewModel.showMessage("Write permission denied for ${artifact.fileName} (${error.javaClass.simpleName}).")
+            }
         }
     }
 
     private fun launchShareSheet(artifact: ExportedArtifact) {
-        try {
-            val exportDir = File(cacheDir, EXPORTS_DIR_NAME).apply { mkdirs() }
-            val safeName = File(artifact.fileName).name
-            val shareFile = File(exportDir, safeName)
-            shareFile.writeBytes(artifact.bytes)
-            val contentUri =
-                FileProvider.getUriForFile(
-                    this,
-                    "${BuildConfig.APPLICATION_ID}.fileprovider",
-                    shareFile,
-                )
-            val shareIntent =
-                Intent(Intent.ACTION_SEND).apply {
-                    type = artifact.mimeType
-                    putExtra(Intent.EXTRA_STREAM, contentUri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-            startActivity(Intent.createChooser(shareIntent, "Share ${artifact.fileName}"))
-        } catch (error: IOException) {
-            viewModel.showMessage("Unable to prepare share file (${error.javaClass.simpleName}).")
-        } catch (error: ActivityNotFoundException) {
-            viewModel.showMessage("No app available to share ${artifact.fileName} (${error.javaClass.simpleName}).")
+        lifecycleScope.launch {
+            try {
+                val shareFile =
+                    withContext(Dispatchers.IO) {
+                        val exportDir = File(cacheDir, EXPORTS_DIR_NAME).apply { mkdirs() }
+                        val safeName = File(artifact.fileName).name
+                        File(exportDir, safeName).also { file -> file.writeBytes(artifact.bytes) }
+                    }
+                val contentUri =
+                    FileProvider.getUriForFile(
+                        this@MainActivity,
+                        "${BuildConfig.APPLICATION_ID}.fileprovider",
+                        shareFile,
+                    )
+                val shareIntent =
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = artifact.mimeType
+                        putExtra(Intent.EXTRA_STREAM, contentUri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                startActivity(Intent.createChooser(shareIntent, "Share ${artifact.fileName}"))
+            } catch (error: IOException) {
+                viewModel.showMessage("Unable to prepare share file (${error.javaClass.simpleName}).")
+            } catch (error: SecurityException) {
+                viewModel.showMessage("Permission denied preparing share file (${error.javaClass.simpleName}).")
+            } catch (error: IllegalArgumentException) {
+                viewModel.showMessage("Invalid share target for ${artifact.fileName} (${error.javaClass.simpleName}).")
+            } catch (error: ActivityNotFoundException) {
+                viewModel.showMessage("No app available to share ${artifact.fileName} (${error.javaClass.simpleName}).")
+            }
         }
     }
 

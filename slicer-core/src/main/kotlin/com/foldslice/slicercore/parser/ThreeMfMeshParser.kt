@@ -17,8 +17,10 @@ import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.charset.Charset
 import java.util.Locale
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import javax.xml.XMLConstants
 import javax.xml.parsers.ParserConfigurationException
@@ -29,12 +31,17 @@ private const val ZIP_RATIO_MIN_UNCOMPRESSED_BYTES: Long = 65_536L
 private const val ZIP_PREFETCH_FALLBACK_BYTES: Long = 512L
 private const val MAX_ZIP_ENTRIES: Int = 10_000
 private const val MAX_COMPONENT_DEPTH: Int = 64
+private const val MAX_EXPANSION_NODES: Int = 100_000
 private const val AFFINE_MATRIX_ELEMENT_COUNT: Int = 12
 private const val ROOT_MODEL_PATH: String = "3D/3dmodel.model"
 private const val ASCII_CONTROL_LIMIT: Int = 32
 private const val ASCII_DEL_CODE: Int = 127
 
-internal class ThreeMfMeshParser : FormatMeshParser {
+internal class ThreeMfMeshParser(
+    private val maxVertices: Int = SlicerLimits.MAX_VERTICES,
+    private val maxFaceRecords: Int = SlicerLimits.MAX_FACE_RECORDS,
+    private val maxExpansionNodes: Int = MAX_EXPANSION_NODES,
+) : FormatMeshParser {
     override fun parse(fileName: String, input: InputStream, declaredSizeBytes: Long?): List<Mesh3D> {
         val modelBytesByPath = readArchiveModels(input)
         val rootPath =
@@ -43,13 +50,15 @@ internal class ThreeMfMeshParser : FormatMeshParser {
                 ?: throw SlicerException.MalformedFormat("3MF archive does not contain a 3D .model document.")
 
         val parsedModels = mutableMapOf<String, ModelDocument>()
+        val parseCounts = ParseElementCounts()
         for ((path, bytes) in modelBytesByPath) {
-            parsedModels[path.lowercase(Locale.ROOT)] = parseModelDocument(path, bytes)
+            parsedModels[path.lowercase(Locale.ROOT)] = parseModelDocument(path, bytes, parseCounts)
         }
 
         val rootKey = rootPath.lowercase(Locale.ROOT)
         val rootDoc = parsedModels[rootKey] ?: throw SlicerException.MalformedFormat("Missing root model '$rootPath'.")
         val collector = TriangleCollector()
+        val expansionBudget = ExpansionBudget(maxExpansionNodes)
         val meshes = mutableListOf<Mesh3D>()
 
         if (rootDoc.buildItems.isNotEmpty()) {
@@ -65,6 +74,7 @@ internal class ThreeMfMeshParser : FormatMeshParser {
                     target = triangles,
                     visiting = mutableSetOf(),
                     depth = 0,
+                    budget = expansionBudget,
                 )
                 if (triangles.isNotEmpty()) {
                     meshes += Mesh3D(name = sanitizeImportedName(obj.name, fileName), triangles = triangles)
@@ -82,6 +92,7 @@ internal class ThreeMfMeshParser : FormatMeshParser {
                     target = triangles,
                     visiting = mutableSetOf(),
                     depth = 0,
+                    budget = expansionBudget,
                 )
                 if (triangles.isNotEmpty()) {
                     meshes += Mesh3D(name = sanitizeImportedName(obj.name, fileName), triangles = triangles)
@@ -102,30 +113,36 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         var entryCount = 0
         val buffer = ByteArray(ZIP_READ_BUFFER_BYTES)
 
-        ZipInputStream(rawCounter).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                entryCount += 1
-                if (entryCount > MAX_ZIP_ENTRIES) {
-                    throw SlicerException.MalformedFormat("3MF archive exceeds maximum entry count ($MAX_ZIP_ENTRIES).")
+        try {
+            ZipInputStream(rawCounter).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    entryCount += 1
+                    if (entryCount > MAX_ZIP_ENTRIES) {
+                        throw SlicerException.MalformedFormat("3MF archive exceeds maximum entry count ($MAX_ZIP_ENTRIES).")
+                    }
+                    val safePath = validateZipEntryPath(entry.name)
+                    if (!entry.isDirectory) {
+                        val readResult =
+                            readZipEntryBytes(
+                                zip = zip,
+                                rawCounter = rawCounter,
+                                entry = entry,
+                                safePath = safePath,
+                                totalUncompressedSoFar = totalUncompressed,
+                                buffer = buffer,
+                            )
+                        totalUncompressed = readResult.totalUncompressed
+                        readResult.modelBytes?.let { models[safePath] = it }
+                    }
+                    zip.closeEntry()
+                    entry = zip.nextEntry
                 }
-                val safePath = validateZipEntryPath(entry.name)
-                if (!entry.isDirectory) {
-                    val readResult =
-                        readZipEntryBytes(
-                            zip = zip,
-                            rawCounter = rawCounter,
-                            entry = entry,
-                            safePath = safePath,
-                            totalUncompressedSoFar = totalUncompressed,
-                            buffer = buffer,
-                        )
-                    totalUncompressed = readResult.totalUncompressed
-                    readResult.modelBytes?.let { models[safePath] = it }
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
             }
+        } catch (ex: ZipException) {
+            throw SlicerException.MalformedFormat("Corrupt or invalid 3MF ZIP archive: ${ex.message}", ex)
+        } catch (ex: IllegalArgumentException) {
+            throw SlicerException.MalformedFormat("Malformed 3MF ZIP entry metadata or UTF-8 filename: ${ex.message}", ex)
         }
         return models
     }
@@ -170,11 +187,13 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         if (entryUncompressed <= ZIP_RATIO_MIN_UNCOMPRESSED_BYTES) {
             return
         }
+        // Favor actual compressed bytes consumed from the stream so spoofed ZIP header sizes cannot bypass the cap.
+        val actualCompressed = if (compressedReadDelta > 0L) compressedReadDelta else ZIP_PREFETCH_FALLBACK_BYTES
         val compressedBasis =
-            when {
-                entry.compressedSize > 0L -> entry.compressedSize
-                compressedReadDelta > 0L -> compressedReadDelta
-                else -> ZIP_PREFETCH_FALLBACK_BYTES
+            if (entry.compressedSize > 0L) {
+                minOf(actualCompressed, entry.compressedSize)
+            } else {
+                actualCompressed
             }
         val ratio = entryUncompressed / compressedBasis
         if (ratio > SlicerLimits.MAX_ZIP_COMPRESSION_RATIO) {
@@ -182,8 +201,8 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         }
     }
 
-    private fun parseModelDocument(path: String, xmlBytes: ByteArray): ModelDocument {
-        val builder = ModelXmlBuilder(path = path)
+    private fun parseModelDocument(path: String, xmlBytes: ByteArray, parseCounts: ParseElementCounts): ModelDocument {
+        val builder = ModelXmlBuilder(path = path, parseCounts = parseCounts)
         try {
             val (reader, strictDtdGuardInstalled) = createSecureXmlReader(builder)
             if (!strictDtdGuardInstalled && containsForbiddenDtdToken(xmlBytes)) {
@@ -203,7 +222,7 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         return builder.build()
     }
 
-    private inner class ModelXmlBuilder(private val path: String) : DefaultHandler2() {
+    private inner class ModelXmlBuilder(private val path: String, private val parseCounts: ParseElementCounts) : DefaultHandler2() {
         private val objects = linkedMapOf<String, ModelObject>()
         private val buildItems = mutableListOf<BuildItem>()
         private var unitScale = 1.0
@@ -238,8 +257,27 @@ internal class ThreeMfMeshParser : FormatMeshParser {
                 "triangles" -> inTriangles = true
                 "components" -> inComponents = true
                 "build" -> inBuild = true
-                "vertex" -> if (inVertices && currentObjectId != null) currentVertices += readVertex(attributes, unitScale, path)
-                "triangle" -> if (inTriangles && currentObjectId != null) currentFaces += readTriangleIndices(attributes, path)
+                "vertex" ->
+                    if (inVertices && currentObjectId != null) {
+                        parseCounts.vertices += 1
+                        if (parseCounts.vertices > maxVertices) {
+                            throw SlicerException.InvalidGeometry(
+                                "3MF vertex count exceeds maximum supported limit ($maxVertices).",
+                            )
+                        }
+                        currentVertices += readVertex(attributes, unitScale, path)
+                    }
+                "triangle" ->
+                    if (inTriangles && currentObjectId != null) {
+                        parseCounts.faceRecords += 1
+                        if (parseCounts.faceRecords > maxFaceRecords) {
+                            throw SlicerException.TriangleLimitExceeded(
+                                triangleCount = parseCounts.faceRecords,
+                                maxTriangles = maxFaceRecords,
+                            )
+                        }
+                        currentFaces += readTriangleIndices(attributes, path)
+                    }
                 "component" ->
                     if (inComponents && currentObjectId != null) {
                         currentComponents += readComponentRef(attributes, path, unitScale)
@@ -334,7 +372,14 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         target: MutableList<Triangle>,
         visiting: MutableSet<Pair<String, String>>,
         depth: Int,
+        budget: ExpansionBudget,
     ) {
+        budget.visits += 1
+        if (budget.visits > budget.maxVisits) {
+            throw SlicerException.InvalidGeometry(
+                "3MF component expansion exceeds maximum node-visit budget (${budget.maxVisits}).",
+            )
+        }
         if (depth > MAX_COMPONENT_DEPTH) {
             throw SlicerException.MalformedFormat("3MF component nesting exceeds maximum depth ($MAX_COMPONENT_DEPTH).")
         }
@@ -378,6 +423,7 @@ internal class ThreeMfMeshParser : FormatMeshParser {
                     target = target,
                     visiting = visiting,
                     depth = depth + 1,
+                    budget = budget,
                 )
             }
         } finally {
@@ -457,8 +503,8 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         trySetFeature(factory, FEATURE_LOAD_EXTERNAL_DTD, false)
         trySetFeature(factory, FEATURE_RESOLVE_DTD_URIS, false)
         val reader = factory.newSAXParser().xmlReader
-        val lexicalGuard = trySetProperty(reader, PROPERTY_LEXICAL_HANDLER, lexicalHandler)
-        return reader to (disallowDoctype || lexicalGuard)
+        trySetProperty(reader, PROPERTY_LEXICAL_HANDLER, lexicalHandler)
+        return reader to disallowDoctype
     }
 
     private fun tryDisableXInclude(factory: SAXParserFactory): Boolean = try {
@@ -489,13 +535,43 @@ internal class ThreeMfMeshParser : FormatMeshParser {
     }
 
     private fun containsForbiddenDtdToken(xmlBytes: ByteArray): Boolean {
-        val charset =
-            when {
-                xmlBytes.size >= 2 && xmlBytes[0] == UTF16_BE_BOM_0 && xmlBytes[1] == UTF16_BE_BOM_1 -> Charsets.UTF_16BE
-                xmlBytes.size >= 2 && xmlBytes[0] == UTF16_LE_BOM_0 && xmlBytes[1] == UTF16_LE_BOM_1 -> Charsets.UTF_16LE
-                else -> Charsets.UTF_8
+        val initialCharset = detectInitialXmlCharset(xmlBytes)
+        val initialText = xmlBytes.toString(initialCharset)
+        val declaredEncoding = XML_DECL_ENCODING_REGEX.find(initialText)?.groupValues?.get(1)
+        val decodedText =
+            if (declaredEncoding != null && Charset.isSupported(declaredEncoding)) {
+                val declaredCharset = Charset.forName(declaredEncoding)
+                if (declaredCharset != initialCharset) xmlBytes.toString(declaredCharset) else initialText
+            } else {
+                initialText
             }
-        return FORBIDDEN_DTD_REGEX.containsMatchIn(xmlBytes.toString(charset))
+        return FORBIDDEN_DTD_REGEX.containsMatchIn(decodedText)
+    }
+
+    private fun detectInitialXmlCharset(xmlBytes: ByteArray): Charset = when {
+        xmlBytes.size >= 4 &&
+            xmlBytes[0] == 0.toByte() &&
+            xmlBytes[1] == 0.toByte() &&
+            xmlBytes[2] == UTF16_BE_BOM_0 &&
+            xmlBytes[3] == UTF16_BE_BOM_1 -> Charset.forName("UTF-32BE")
+        xmlBytes.size >= 4 &&
+            xmlBytes[0] == UTF16_LE_BOM_0 &&
+            xmlBytes[1] == UTF16_LE_BOM_1 &&
+            xmlBytes[2] == 0.toByte() &&
+            xmlBytes[3] == 0.toByte() -> Charset.forName("UTF-32LE")
+        xmlBytes.size >= 2 && xmlBytes[0] == UTF16_BE_BOM_0 && xmlBytes[1] == UTF16_BE_BOM_1 -> Charsets.UTF_16BE
+        xmlBytes.size >= 2 && xmlBytes[0] == UTF16_LE_BOM_0 && xmlBytes[1] == UTF16_LE_BOM_1 -> Charsets.UTF_16LE
+        xmlBytes.size >= 4 &&
+            xmlBytes[0] == 0.toByte() &&
+            xmlBytes[1] == ASCII_LT_BYTE &&
+            xmlBytes[2] == 0.toByte() &&
+            xmlBytes[3] == ASCII_QMARK_BYTE -> Charsets.UTF_16BE
+        xmlBytes.size >= 4 &&
+            xmlBytes[0] == ASCII_LT_BYTE &&
+            xmlBytes[1] == 0.toByte() &&
+            xmlBytes[2] == ASCII_QMARK_BYTE &&
+            xmlBytes[3] == 0.toByte() -> Charsets.UTF_16LE
+        else -> Charsets.UTF_8
     }
 
     private class CountingStream(delegate: InputStream) : FilterInputStream(delegate) {
@@ -526,6 +602,10 @@ internal class ThreeMfMeshParser : FormatMeshParser {
             return skipped
         }
     }
+
+    private class ParseElementCounts(var vertices: Int = 0, var faceRecords: Int = 0)
+
+    private class ExpansionBudget(val maxVisits: Int, var visits: Int = 0)
 
     private data class EntryReadResult(val totalUncompressed: Long, val modelBytes: ByteArray?)
 
@@ -626,6 +706,10 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         private const val UTF16_BE_BOM_1: Byte = 0xFF.toByte()
         private const val UTF16_LE_BOM_0: Byte = 0xFF.toByte()
         private const val UTF16_LE_BOM_1: Byte = 0xFE.toByte()
+        private const val ASCII_LT_BYTE: Byte = '<'.code.toByte()
+        private const val ASCII_QMARK_BYTE: Byte = '?'.code.toByte()
+        private val XML_DECL_ENCODING_REGEX =
+            Regex("""<\?xml\b[^>]*\bencoding\s*=\s*["']([A-Za-z0-9._-]+)["']""", RegexOption.IGNORE_CASE)
         private val FORBIDDEN_DTD_REGEX = Regex("""<!\s*(DOCTYPE|ENTITY)\b""", RegexOption.IGNORE_CASE)
 
         internal fun validateZipEntryPath(entryName: String): String {

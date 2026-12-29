@@ -49,6 +49,7 @@ fun BuildPlateViewport(
     slotColorsHex: Map<Int, String> = emptyMap(),
     ghostMeshesInToolpathMode: Boolean = true,
     resetCameraTrigger: Int = 0,
+    contentDescription: String = "3D Build Plate Viewport",
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -125,7 +126,7 @@ fun BuildPlateViewport(
     AndroidView(
         modifier =
         modifier.semantics {
-            contentDescription = "3D Build Plate Viewport"
+            this.contentDescription = contentDescription
         },
         factory = {
             glSurfaceView.apply {

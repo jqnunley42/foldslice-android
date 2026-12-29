@@ -73,6 +73,10 @@ object OrcaProfileManager {
     private const val MIN_SPEED_MM_PER_S: Double = 1.0
     private const val MIN_ACCEL_MM_PER_S2: Double = 10.0
     private const val NOZZLE_MATCH_EPSILON: Double = 1e-4
+    private const val MAX_WALL_LOOPS: Int = 50
+    private const val MAX_SHELL_LAYERS: Int = 100
+    private const val MAX_SUPPORT_INTERFACE_LAYERS: Int = 20
+    private const val MAX_SKIRT_LOOPS: Int = 20
 
     private val prettyJson: Json =
         Json {
@@ -401,7 +405,7 @@ object OrcaProfileManager {
 
         var done = false
         while (!done) {
-            visiting += currentName
+            visiting += currentName.trim().lowercase(Locale.US)
             chainNames += currentName
             childToRootObjects += currentObj
 
@@ -409,7 +413,8 @@ object OrcaProfileManager {
             if (parentName == null) {
                 done = true
             } else {
-                if (parentName in visiting) {
+                val parentKeyLower = parentName.lowercase(Locale.US)
+                if (parentKeyLower in visiting) {
                     throw ProfileImportException.InheritanceCycle(chainNames + parentName)
                 }
                 val nextDepth = depth + 1
@@ -417,7 +422,6 @@ object OrcaProfileManager {
                     throw ProfileImportException.MaxDepthExceeded(depth = nextDepth, maxDepth = MAX_INHERITANCE_DEPTH)
                 }
 
-                val parentKeyLower = parentName.lowercase(Locale.US)
                 val parentObj =
                     library[parentName]
                         ?: lowercaseLibrary[parentKeyLower]
@@ -566,9 +570,9 @@ object OrcaProfileManager {
         if ("elefant_foot_compensation" in merged && "elephant_foot_compensation" in merged) {
             merged.applyDouble("elephant_foot_compensation", appliedKeys, warnings) { state.elephantFootCompMm = it.coerceAtLeast(0.0) }
         }
-        merged.applyInt("wall_loops", appliedKeys, warnings) { state.wallLoops = it.coerceAtLeast(1) }
-        merged.applyInt("top_shell_layers", appliedKeys, warnings) { state.topShellLayers = it.coerceAtLeast(0) }
-        merged.applyInt("bottom_shell_layers", appliedKeys, warnings) { state.bottomShellLayers = it.coerceAtLeast(0) }
+        merged.applyInt("wall_loops", appliedKeys, warnings) { state.wallLoops = it.coerceIn(1, MAX_WALL_LOOPS) }
+        merged.applyInt("top_shell_layers", appliedKeys, warnings) { state.topShellLayers = it.coerceIn(0, MAX_SHELL_LAYERS) }
+        merged.applyInt("bottom_shell_layers", appliedKeys, warnings) { state.bottomShellLayers = it.coerceIn(0, MAX_SHELL_LAYERS) }
         merged.readDouble("sparse_infill_density", warnings)?.let { density ->
             state.infillDensityPercent = density.roundToInt().coerceIn(0, MAX_PERCENT)
             appliedKeys += "sparse_infill_density"
@@ -668,9 +672,11 @@ object OrcaProfileManager {
             merged.applyDouble("support_top_z_distance", appliedKeys, warnings) { state.supportZDistanceMm = it.coerceAtLeast(0.0) }
         }
         merged.applyDouble("support_object_xy_distance", appliedKeys, warnings) { state.supportXySeparationMm = it.coerceAtLeast(0.0) }
-        merged.applyInt("support_interface_top_layers", appliedKeys, warnings) { state.supportInterfaceLayers = it.coerceAtLeast(0) }
+        merged.applyInt("support_interface_top_layers", appliedKeys, warnings) {
+            state.supportInterfaceLayers = it.coerceIn(0, MAX_SUPPORT_INTERFACE_LAYERS)
+        }
 
-        merged.applyInt("skirt_loops", appliedKeys, warnings) { state.skirtLoops = it.coerceAtLeast(0) }
+        merged.applyInt("skirt_loops", appliedKeys, warnings) { state.skirtLoops = it.coerceIn(0, MAX_SKIRT_LOOPS) }
         merged.applyDouble("skirt_distance", appliedKeys, warnings) { state.skirtDistanceMm = it.coerceAtLeast(0.0) }
         merged.applyDouble("brim_width", appliedKeys, warnings) { state.brimWidthMm = it.coerceAtLeast(0.0) }
         merged["brim_type"]?.asUnwrappedString()?.let { raw ->

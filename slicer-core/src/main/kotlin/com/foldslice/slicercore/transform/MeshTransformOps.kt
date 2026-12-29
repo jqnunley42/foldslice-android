@@ -134,6 +134,11 @@ object MeshTransformOps {
     /**
      * Rotates [obj] using Rodrigues rotation so the selected world-space triangle's outward normal
      * aligns exactly with `(0, 0, -1)`, then drops the object so `worldBounds().min.z == 0.0`.
+     *
+     * Because `Transform3D.toMatrix4x4()` computes `M = T * R * S`, world-space edges are
+     * `R * (S * e_local)`, so the orthogonal rotation `R` commutes outside the cross product:
+     * `n_world = R * normalize((S * e1) x (S * e2))`. Pre-multiplying `R` by `alignMatrix`
+     * therefore maps `n_world` exactly to `(0, 0, -1)` even under non-uniform or reflected scale.
      */
     fun layFlatOnFace(obj: PlateObject, triangleIndex: Int): PlateObject {
         if (triangleIndex !in obj.mesh.triangles.indices) {
@@ -208,29 +213,23 @@ object MeshTransformOps {
         }
 
         val sampledVertices = collectUniqueVertices(worldTriangles)
-        var bestIndex = -1
-        var bestSupportingArea = -1.0
-        var fallbackIndex = 0
-        var fallbackArea = -1.0
+        // Sort descending by patch area so the first supporting face found is guaranteed optimal.
+        val sortedGroups = groups.entries.sortedByDescending { groupAreas[it.key] ?: 0.0 }
+        val fallbackIndex = sortedGroups.first().value.first()
+        var chosenIndex = fallbackIndex
 
-        for ((key, indices) in groups) {
-            val totalArea = groupAreas[key] ?: 0.0
+        for ((_, indices) in sortedGroups) {
             val repIndex = indices.first()
             val repTri = worldTriangles[repIndex]
             val n = repTri.unitNormal
-            if (totalArea > fallbackArea) {
-                fallbackArea = totalArea
-                fallbackIndex = repIndex
-            }
             val planeD = n.dot(repTri.centroid)
             val isSupportingFace = sampledVertices.all { v -> n.dot(v) <= planeD + SUPPORT_PLANE_TOLERANCE_MM }
-            if (isSupportingFace && totalArea > bestSupportingArea) {
-                bestSupportingArea = totalArea
-                bestIndex = repIndex
+            if (isSupportingFace) {
+                chosenIndex = repIndex
+                break
             }
         }
 
-        val chosenIndex = if (bestIndex >= 0) bestIndex else fallbackIndex
         return layFlatOnFace(obj, chosenIndex)
     }
 

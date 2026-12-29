@@ -102,7 +102,7 @@ object PngEncoder {
      */
     fun parseHexColor(hex: String, fallbackRgba: Int): Int {
         val cleaned = hex.trim().removePrefix("#")
-        if (cleaned.length != HEX_LEN_RGB && cleaned.length != HEX_LEN_RGBA) {
+        if ((cleaned.length != HEX_LEN_RGB && cleaned.length != HEX_LEN_RGBA) || !cleaned.all(::isAsciiHexDigit)) {
             return fallbackRgba
         }
         val parsed = cleaned.toLongOrNull(HEX_RADIX) ?: return fallbackRgba
@@ -119,6 +119,8 @@ object PngEncoder {
             packRgba(r, g, b, a)
         }
     }
+
+    private fun isAsciiHexDigit(ch: Char): Boolean = ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
 
     /**
      * Encodes a row-major top-to-bottom `0xRRGGBBAA` pixel buffer into a spec-compliant PNG byte array.

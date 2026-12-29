@@ -616,6 +616,9 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
                     HEX_ARGB_LENGTH -> cleaned.substring(2)
                     else -> return DEFAULT_MESH_RGB.copyOf()
                 }
+            if (!cleaned.all(::isAsciiHexDigit)) {
+                return DEFAULT_MESH_RGB.copyOf()
+            }
             val parsed = rgbDigits.toIntOrNull(HEX_BASE) ?: return DEFAULT_MESH_RGB.copyOf()
             return floatArrayOf(
                 ((parsed shr RED_SHIFT) and BYTE_MASK) / CHANNEL_MAX,
@@ -623,6 +626,8 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
                 (parsed and BYTE_MASK) / CHANNEL_MAX,
             )
         }
+
+        private fun isAsciiHexDigit(ch: Char): Boolean = ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F'
 
         private fun defaultSlotHexMap(): Map<Int, String> =
             BuiltInFilaments.defaultAmsSlots().associate { it.slot1Based to it.resolvedColorHex() }

@@ -81,6 +81,7 @@ class FoldSliceEngine : SlicingEngine {
                 combinedLayerRegions = combinedLayerRegions,
                 printableBounds = printableBounds,
                 config = effectiveConfig,
+                isCancelled = isCancelled,
             )
         val adhesionLoops =
             PlanarSlicer.generateAdhesionLoops(
