@@ -52,16 +52,15 @@ class BambuFtpsClient(
         remoteFileName: String,
         totalBytes: Long,
         inputStreamProvider: () -> InputStream,
-    ): Flow<UploadProgress> =
-        flow {
-            uploadFileInCurrentContext(
-                config = config,
-                remoteFileName = remoteFileName,
-                totalBytes = totalBytes,
-                inputStreamProvider = inputStreamProvider,
-                onProgress = { progress -> emit(progress) },
-            )
-        }.flowOn(Dispatchers.IO)
+    ): Flow<UploadProgress> = flow {
+        uploadFileInCurrentContext(
+            config = config,
+            remoteFileName = remoteFileName,
+            totalBytes = totalBytes,
+            inputStreamProvider = inputStreamProvider,
+            onProgress = { progress -> emit(progress) },
+        )
+    }.flowOn(Dispatchers.IO)
 
     /**
      * Uploads a file to the printer via Implicit FTPS and returns the resolved remote path
@@ -287,11 +286,7 @@ class BambuFtpsClient(
         expectPositiveCompletion(controlInput, controlOutput, "TYPE I", "TYPE I")
     }
 
-    private fun prepareRemoteDirectory(
-        controlInput: BufferedInputStream,
-        controlOutput: OutputStream,
-        sanitizedDir: String,
-    ): String {
+    private fun prepareRemoteDirectory(controlInput: BufferedInputStream, controlOutput: OutputStream, sanitizedDir: String): String {
         if (sanitizedDir == ROOT_DIR) {
             return ROOT_DIR
         }
@@ -321,10 +316,7 @@ class BambuFtpsClient(
         return ROOT_DIR
     }
 
-    private fun negotiatePassivePort(
-        controlInput: BufferedInputStream,
-        controlOutput: OutputStream,
-    ): Int {
+    private fun negotiatePassivePort(controlInput: BufferedInputStream, controlOutput: OutputStream): Int {
         sendCommand(controlOutput, "EPSV")
         val epsvReply = readReply(controlInput)
         if (epsvReply.code == CODE_EXTENDED_PASSIVE_229) {
@@ -370,11 +362,7 @@ class BambuFtpsClient(
         return bytesTransferred
     }
 
-    private fun sendQuitBestEffort(
-        controlSocket: SSLSocket,
-        controlInput: BufferedInputStream,
-        controlOutput: OutputStream,
-    ) {
+    private fun sendQuitBestEffort(controlSocket: SSLSocket, controlInput: BufferedInputStream, controlOutput: OutputStream) {
         try {
             sendCommand(controlOutput, "QUIT")
             readReply(controlInput)
@@ -399,10 +387,7 @@ class BambuFtpsClient(
         return reply
     }
 
-    private fun sendCommand(
-        output: OutputStream,
-        command: String,
-    ) {
+    private fun sendCommand(output: OutputStream, command: String) {
         require(command.none { ch -> ch == '\r' || ch == '\n' || ch == '\u0000' }) {
             "FTPS command must not contain CR, LF, or NUL characters."
         }
@@ -470,10 +455,7 @@ class BambuFtpsClient(
         return String(raw, 0, end, StandardCharsets.US_ASCII)
     }
 
-    private data class FtpReply(
-        val code: Int,
-        val message: String,
-    )
+    private data class FtpReply(val code: Int, val message: String)
 
     companion object {
         const val DEFAULT_CHUNK_SIZE_BYTES: Int = 16 * 1024
@@ -616,10 +598,7 @@ class BambuFtpsClient(
             return port
         }
 
-        private fun validateCredentialValue(
-            value: String,
-            label: String,
-        ) {
+        private fun validateCredentialValue(value: String, label: String) {
             require(value.none { ch -> ch == '\r' || ch == '\n' || ch == '\u0000' }) {
                 "$label must not contain CR, LF, or NUL characters."
             }

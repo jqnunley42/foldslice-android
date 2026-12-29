@@ -119,11 +119,7 @@ object Bambu3mfPackager {
         return String(chars)
     }
 
-    private fun writeEntry(
-        zip: ZipOutputStream,
-        entryPath: String,
-        payload: ByteArray,
-    ) {
+    private fun writeEntry(zip: ZipOutputStream, entryPath: String, payload: ByteArray) {
         val entry = ZipEntry(entryPath)
         entry.time = DETERMINISTIC_ZIP_TIME_MS
         zip.putNextEntry(entry)
@@ -131,61 +127,51 @@ object Bambu3mfPackager {
         zip.closeEntry()
     }
 
-    private fun buildContentTypesXml(): String =
-        buildString {
-            appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-            appendLine("""<Types xmlns="${Bambu3mfFormatConstants.NAMESPACE_OPC_CONTENT_TYPES}">""")
-            appendLine("""  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>""")
-            appendLine("""  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>""")
-            appendLine("""  <Default Extension="gcode" ContentType="text/x.gcode"/>""")
-            appendLine("""  <Default Extension="png" ContentType="image/png"/>""")
-            appendLine("""  <Default Extension="config" ContentType="application/octet-stream"/>""")
-            appendLine("""  <Default Extension="md5" ContentType="text/plain"/>""")
-            appendLine("</Types>")
-        }
+    private fun buildContentTypesXml(): String = buildString {
+        appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+        appendLine("""<Types xmlns="${Bambu3mfFormatConstants.NAMESPACE_OPC_CONTENT_TYPES}">""")
+        appendLine("""  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>""")
+        appendLine("""  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>""")
+        appendLine("""  <Default Extension="gcode" ContentType="text/x.gcode"/>""")
+        appendLine("""  <Default Extension="png" ContentType="image/png"/>""")
+        appendLine("""  <Default Extension="config" ContentType="application/octet-stream"/>""")
+        appendLine("""  <Default Extension="md5" ContentType="text/plain"/>""")
+        appendLine("</Types>")
+    }
 
-    private fun buildRootRelsXml(): String =
-        buildString {
-            appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-            appendLine("""<Relationships xmlns="${Bambu3mfFormatConstants.NAMESPACE_OPC_RELATIONSHIPS}">""")
-            append("  <Relationship Target=\"/${Bambu3mfFormatConstants.MODEL_ENTRY_PATH}\"")
-            appendLine(""" Id="rel-1" Type="${Bambu3mfFormatConstants.REL_TYPE_3D_MODEL}"/>""")
-            append("  <Relationship Target=\"/${Bambu3mfFormatConstants.PLATE_1_THUMBNAIL_ENTRY_PATH}\"")
-            appendLine(""" Id="rel-2" Type="${Bambu3mfFormatConstants.REL_TYPE_THUMBNAIL}"/>""")
-            appendLine("</Relationships>")
-        }
+    private fun buildRootRelsXml(): String = buildString {
+        appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+        appendLine("""<Relationships xmlns="${Bambu3mfFormatConstants.NAMESPACE_OPC_RELATIONSHIPS}">""")
+        append("  <Relationship Target=\"/${Bambu3mfFormatConstants.MODEL_ENTRY_PATH}\"")
+        appendLine(""" Id="rel-1" Type="${Bambu3mfFormatConstants.REL_TYPE_3D_MODEL}"/>""")
+        append("  <Relationship Target=\"/${Bambu3mfFormatConstants.PLATE_1_THUMBNAIL_ENTRY_PATH}\"")
+        appendLine(""" Id="rel-2" Type="${Bambu3mfFormatConstants.REL_TYPE_THUMBNAIL}"/>""")
+        appendLine("</Relationships>")
+    }
 
-    private fun buildThreeMfModelXml(
-        plateName: String,
-        objects: List<PlateObject>,
-    ): String =
-        buildString {
-            appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-            append("""<model unit="millimeter" xml:lang="en-US"""")
-            append(""" xmlns="${Bambu3mfFormatConstants.NAMESPACE_3MF_CORE}"""")
-            appendLine(""" xmlns:BambuStudio="${Bambu3mfFormatConstants.NAMESPACE_BAMBU_STUDIO}">""")
-            appendLine("""  <metadata name="Application">FoldSlice</metadata>""")
-            appendLine("""  <metadata name="BambuStudio:3mfVersion">1</metadata>""")
-            appendLine("""  <metadata name="Title">${XmlSanitizer.escapeXml(plateName)}</metadata>""")
-            appendLine("  <resources>")
-            for ((index, obj) in objects.withIndex()) {
-                appendObjectMeshResource(this, objectId = index + 1, obj = obj)
-            }
-            appendLine("  </resources>")
-            appendLine("  <build>")
-            for ((index, obj) in objects.withIndex()) {
-                val transformStr = formatThreeMfTransform(obj)
-                appendLine("""    <item objectid="${index + 1}" transform="$transformStr" printable="1"/>""")
-            }
-            appendLine("  </build>")
-            appendLine("</model>")
+    private fun buildThreeMfModelXml(plateName: String, objects: List<PlateObject>): String = buildString {
+        appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+        append("""<model unit="millimeter" xml:lang="en-US"""")
+        append(""" xmlns="${Bambu3mfFormatConstants.NAMESPACE_3MF_CORE}"""")
+        appendLine(""" xmlns:BambuStudio="${Bambu3mfFormatConstants.NAMESPACE_BAMBU_STUDIO}">""")
+        appendLine("""  <metadata name="Application">FoldSlice</metadata>""")
+        appendLine("""  <metadata name="BambuStudio:3mfVersion">1</metadata>""")
+        appendLine("""  <metadata name="Title">${XmlSanitizer.escapeXml(plateName)}</metadata>""")
+        appendLine("  <resources>")
+        for ((index, obj) in objects.withIndex()) {
+            appendObjectMeshResource(this, objectId = index + 1, obj = obj)
         }
+        appendLine("  </resources>")
+        appendLine("  <build>")
+        for ((index, obj) in objects.withIndex()) {
+            val transformStr = formatThreeMfTransform(obj)
+            appendLine("""    <item objectid="${index + 1}" transform="$transformStr" printable="1"/>""")
+        }
+        appendLine("  </build>")
+        appendLine("</model>")
+    }
 
-    private fun appendObjectMeshResource(
-        sb: StringBuilder,
-        objectId: Int,
-        obj: PlateObject,
-    ) {
+    private fun appendObjectMeshResource(sb: StringBuilder, objectId: Int, obj: PlateObject) {
         val vertices = ArrayList<Vec3>()
         val vertexMap = HashMap<QuantizedVertex, Int>()
         val triangles = ArrayList<IndexedTriangle>(obj.mesh.triangles.size)
@@ -302,10 +288,7 @@ object Bambu3mfPackager {
         }
     }
 
-    private fun resolvedFilamentUsages(
-        slotUsages: List<FilamentSlotUsage>,
-        config: SlicerConfig,
-    ): List<FilamentSlotUsage> {
+    private fun resolvedFilamentUsages(slotUsages: List<FilamentSlotUsage>, config: SlicerConfig): List<FilamentSlotUsage> {
         if (slotUsages.isNotEmpty()) {
             return slotUsages.sortedBy { it.slot1Based }
         }
@@ -324,41 +307,37 @@ object Bambu3mfPackager {
         )
     }
 
-    private fun buildModelSettingsXml(
-        plateName: String,
-        objects: List<PlateObject>,
-    ): String =
-        buildString {
-            appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
-            appendLine("<config>")
-            for ((index, obj) in objects.withIndex()) {
-                val objectId = index + 1
-                val escapedName = XmlSanitizer.escapeXml(obj.name)
-                val extruder = obj.amsSlot1Based.coerceAtLeast(1)
-                appendLine("""  <object id="$objectId" name="$escapedName">""")
-                appendLine("""    <metadata key="name" value="$escapedName"/>""")
-                appendLine("""    <metadata key="extruder" value="$extruder"/>""")
-                appendLine("  </object>")
-            }
-            appendLine("  <plate>")
-            appendLine("""    <metadata key="plater_id" value="1"/>""")
-            appendLine("""    <metadata key="plater_name" value="${XmlSanitizer.escapeXml(plateName)}"/>""")
-            appendLine("""    <metadata key="locked" value="false"/>""")
-            appendLine("""    <metadata key="gcode_file" value="${Bambu3mfFormatConstants.PLATE_1_GCODE_ENTRY_PATH}"/>""")
-            appendLine("""    <metadata key="thumbnail_file" value="${Bambu3mfFormatConstants.PLATE_1_THUMBNAIL_ENTRY_PATH}"/>""")
-            appendLine("""    <metadata key="top_file" value="${Bambu3mfFormatConstants.PLATE_1_THUMBNAIL_ENTRY_PATH}"/>""")
-            appendLine("""    <metadata key="pick_file" value="${Bambu3mfFormatConstants.PLATE_1_THUMBNAIL_ENTRY_PATH}"/>""")
-            for (index in objects.indices) {
-                val objectId = index + 1
-                appendLine("    <model_instance>")
-                appendLine("""      <metadata key="object_id" value="$objectId"/>""")
-                appendLine("""      <metadata key="instance_id" value="0"/>""")
-                appendLine("""      <metadata key="identify_id" value="$objectId"/>""")
-                appendLine("    </model_instance>")
-            }
-            appendLine("  </plate>")
-            appendLine("</config>")
+    private fun buildModelSettingsXml(plateName: String, objects: List<PlateObject>): String = buildString {
+        appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+        appendLine("<config>")
+        for ((index, obj) in objects.withIndex()) {
+            val objectId = index + 1
+            val escapedName = XmlSanitizer.escapeXml(obj.name)
+            val extruder = obj.amsSlot1Based.coerceAtLeast(1)
+            appendLine("""  <object id="$objectId" name="$escapedName">""")
+            appendLine("""    <metadata key="name" value="$escapedName"/>""")
+            appendLine("""    <metadata key="extruder" value="$extruder"/>""")
+            appendLine("  </object>")
         }
+        appendLine("  <plate>")
+        appendLine("""    <metadata key="plater_id" value="1"/>""")
+        appendLine("""    <metadata key="plater_name" value="${XmlSanitizer.escapeXml(plateName)}"/>""")
+        appendLine("""    <metadata key="locked" value="false"/>""")
+        appendLine("""    <metadata key="gcode_file" value="${Bambu3mfFormatConstants.PLATE_1_GCODE_ENTRY_PATH}"/>""")
+        appendLine("""    <metadata key="thumbnail_file" value="${Bambu3mfFormatConstants.PLATE_1_THUMBNAIL_ENTRY_PATH}"/>""")
+        appendLine("""    <metadata key="top_file" value="${Bambu3mfFormatConstants.PLATE_1_THUMBNAIL_ENTRY_PATH}"/>""")
+        appendLine("""    <metadata key="pick_file" value="${Bambu3mfFormatConstants.PLATE_1_THUMBNAIL_ENTRY_PATH}"/>""")
+        for (index in objects.indices) {
+            val objectId = index + 1
+            appendLine("    <model_instance>")
+            appendLine("""      <metadata key="object_id" value="$objectId"/>""")
+            appendLine("""      <metadata key="instance_id" value="0"/>""")
+            appendLine("""      <metadata key="identify_id" value="$objectId"/>""")
+            appendLine("    </model_instance>")
+        }
+        appendLine("  </plate>")
+        appendLine("</config>")
+    }
 
     private fun buildProjectSettingsJson(slicedPlate: SlicedPlate): String {
         val printer = slicedPlate.printerPreset
@@ -466,10 +445,7 @@ object Bambu3mfPackager {
         entries["pressure_advance"] = JsonArray(pressureAdvances)
     }
 
-    private fun putProcessSettings(
-        entries: MutableMap<String, kotlinx.serialization.json.JsonElement>,
-        config: SlicerConfig,
-    ) {
+    private fun putProcessSettings(entries: MutableMap<String, kotlinx.serialization.json.JsonElement>, config: SlicerConfig) {
         entries["layer_height"] = JsonPrimitive(XmlSanitizer.formatDecimal(config.layerHeightMm, 2))
         entries["initial_layer_print_height"] = JsonPrimitive(XmlSanitizer.formatDecimal(config.firstLayerHeightMm, 2))
         entries["line_width"] = JsonPrimitive(XmlSanitizer.formatDecimal(config.defaultLineWidthMm, 2))
@@ -542,25 +518,14 @@ object Bambu3mfPackager {
         )
     }
 
-    private fun formatNozzleDiameters(
-        printer: PrinterPreset,
-        nozzleDiameterMm: Double,
-    ): String {
+    private fun formatNozzleDiameters(printer: PrinterPreset, nozzleDiameterMm: Double): String {
         val single = XmlSanitizer.formatCompactDecimal(nozzleDiameterMm, 2)
         return if (printer.isDualNozzle) "$single,$single" else single
     }
 
     private fun formatBedType(plateType: PlateType): String = plateType.displayName
 
-    private data class QuantizedVertex(
-        val x: Long,
-        val y: Long,
-        val z: Long,
-    )
+    private data class QuantizedVertex(val x: Long, val y: Long, val z: Long)
 
-    private data class IndexedTriangle(
-        val v1: Int,
-        val v2: Int,
-        val v3: Int,
-    )
+    private data class IndexedTriangle(val v1: Int, val v2: Int, val v3: Int)
 }

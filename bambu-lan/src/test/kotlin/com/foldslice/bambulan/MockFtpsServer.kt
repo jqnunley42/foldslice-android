@@ -72,9 +72,7 @@ internal class MockFtpsServer(
         }
     }
 
-    private class FtpsSessionState(
-        val output: java.io.OutputStream,
-    ) {
+    private class FtpsSessionState(val output: java.io.OutputStream) {
         var pendingUser: String = ""
         var authenticated: Boolean = false
         var running: Boolean = true
@@ -122,18 +120,14 @@ internal class MockFtpsServer(
         }
     }
 
-    private fun readNextCommand(input: BufferedInputStream): String? =
-        try {
-            readLineAscii(input)
-        } catch (eof: EOFException) {
-            lastClientError.set(eof)
-            null
-        }
+    private fun readNextCommand(input: BufferedInputStream): String? = try {
+        readLineAscii(input)
+    } catch (eof: EOFException) {
+        lastClientError.set(eof)
+        null
+    }
 
-    private fun handleCommand(
-        state: FtpsSessionState,
-        line: String,
-    ) {
+    private fun handleCommand(state: FtpsSessionState, line: String) {
         val spaceIdx = line.indexOf(' ')
         val verb = (if (spaceIdx < 0) line else line.substring(0, spaceIdx)).uppercase()
         val arg = if (spaceIdx < 0) "" else line.substring(spaceIdx + 1)
@@ -160,10 +154,7 @@ internal class MockFtpsServer(
         }
     }
 
-    private fun handlePass(
-        state: FtpsSessionState,
-        password: String,
-    ) {
+    private fun handlePass(state: FtpsSessionState, password: String) {
         if (state.pendingUser == "bblp" && password == expectedPassword) {
             state.authenticated = true
             writeLine(state.output, "230 Login successful")
@@ -172,10 +163,7 @@ internal class MockFtpsServer(
         }
     }
 
-    private fun handleCwd(
-        state: FtpsSessionState,
-        arg: String,
-    ) {
+    private fun handleCwd(state: FtpsSessionState, arg: String) {
         if (rejectCacheDirectory && arg == "/cache") {
             writeLine(state.output, "550 Failed to change directory")
         } else {
@@ -184,10 +172,7 @@ internal class MockFtpsServer(
         }
     }
 
-    private fun handleMkd(
-        state: FtpsSessionState,
-        arg: String,
-    ) {
+    private fun handleMkd(state: FtpsSessionState, arg: String) {
         if (rejectCacheDirectory && arg == "/cache") {
             writeLine(state.output, "550 Permission denied")
         } else {
@@ -215,10 +200,7 @@ internal class MockFtpsServer(
         writeLine(state.output, "227 Entering Passive Mode ($pasvAdvertisedIp,$high,$low)")
     }
 
-    private fun handleStor(
-        state: FtpsSessionState,
-        arg: String,
-    ) {
+    private fun handleStor(state: FtpsSessionState, arg: String) {
         if (!state.authenticated) {
             writeLine(state.output, "530 Not logged in")
             return
@@ -240,55 +222,51 @@ internal class MockFtpsServer(
         }
     }
 
-    private fun readPassiveTlsData(passiveServer: ServerSocket): ByteArray? =
-        try {
-            passiveServer.soTimeout = 5_000
-            passiveServer.use { listener ->
-                val rawSocket = listener.accept()
-                val sslData =
-                    dataIdentity.sslContext.socketFactory.createSocket(
-                        rawSocket,
-                        rawSocket.inetAddress.hostAddress,
-                        rawSocket.port,
-                        true,
-                    ) as SSLSocket
-                sslData.useClientMode = false
-                sslData.enabledProtocols =
-                    sslData.supportedProtocols
-                        .filter { protocol -> protocol == "TLSv1.3" || protocol == "TLSv1.2" }
-                        .toTypedArray()
-                sslData.soTimeout = 5_000
-                sslData.use { data ->
-                    data.startHandshake()
-                    val output = ByteArrayOutputStream()
-                    val chunk = ByteArray(8 * 1024)
-                    val input = data.inputStream
-                    while (true) {
-                        val read = input.read(chunk)
-                        if (read < 0) {
-                            break
-                        }
-                        output.write(chunk, 0, read)
-                        if (readDelayPerChunkMs > 0L) {
-                            Thread.sleep(readDelayPerChunkMs)
-                        }
+    private fun readPassiveTlsData(passiveServer: ServerSocket): ByteArray? = try {
+        passiveServer.soTimeout = 5_000
+        passiveServer.use { listener ->
+            val rawSocket = listener.accept()
+            val sslData =
+                dataIdentity.sslContext.socketFactory.createSocket(
+                    rawSocket,
+                    rawSocket.inetAddress.hostAddress,
+                    rawSocket.port,
+                    true,
+                ) as SSLSocket
+            sslData.useClientMode = false
+            sslData.enabledProtocols =
+                sslData.supportedProtocols
+                    .filter { protocol -> protocol == "TLSv1.3" || protocol == "TLSv1.2" }
+                    .toTypedArray()
+            sslData.soTimeout = 5_000
+            sslData.use { data ->
+                data.startHandshake()
+                val output = ByteArrayOutputStream()
+                val chunk = ByteArray(8 * 1024)
+                val input = data.inputStream
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read < 0) {
+                        break
                     }
-                    output.toByteArray()
+                    output.write(chunk, 0, read)
+                    if (readDelayPerChunkMs > 0L) {
+                        Thread.sleep(readDelayPerChunkMs)
+                    }
                 }
+                output.toByteArray()
             }
-        } catch (ioError: IOException) {
-            lastClientError.set(ioError)
-            null
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            lastClientError.set(interrupted)
-            null
         }
+    } catch (ioError: IOException) {
+        lastClientError.set(ioError)
+        null
+    } catch (interrupted: InterruptedException) {
+        Thread.currentThread().interrupt()
+        lastClientError.set(interrupted)
+        null
+    }
 
-    private fun writeLine(
-        output: java.io.OutputStream,
-        line: String,
-    ) {
+    private fun writeLine(output: java.io.OutputStream, line: String) {
         output.write("$line\r\n".toByteArray(StandardCharsets.US_ASCII))
         output.flush()
     }

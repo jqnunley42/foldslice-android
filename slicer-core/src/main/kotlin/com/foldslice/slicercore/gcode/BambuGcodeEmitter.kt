@@ -33,10 +33,7 @@ private const val MIN_ACCEL_MM_PER_S2: Double = 100.0
 private const val MIN_MOTION_DIST_MM: Double = 1e-6
 private const val PWM_MAX: Int = 255
 
-data class EmittedGcodeResult(
-    val gcode: String,
-    val summary: PrintSummary,
-)
+data class EmittedGcodeResult(val gcode: String, val summary: PrintSummary)
 
 object BambuGcodeEmitter {
     fun emit(
@@ -67,11 +64,11 @@ object BambuGcodeEmitter {
                 out = body,
                 currentSlot = startSlot,
                 currentHotend =
-                    layers
-                        .firstOrNull()
-                        ?.segments
-                        ?.firstOrNull()
-                        ?.hotendIndex ?: 0,
+                layers
+                    .firstOrNull()
+                    ?.segments
+                    ?.firstOrNull()
+                    ?.hotendIndex ?: 0,
                 curX = bounds.min.x + 2.0,
                 curY = bounds.min.y + 2.0,
                 curZ = config.firstLayerHeightMm.coerceAtMost(bounds.max.z),
@@ -109,11 +106,7 @@ object BambuGcodeEmitter {
         return EmittedGcodeResult(gcode = header + body.toString(), summary = summary)
     }
 
-    internal fun trapezoidalMoveSeconds(
-        distanceMm: Double,
-        targetSpeedMmPerS: Double,
-        accelMmPerS2: Double,
-    ): Double {
+    internal fun trapezoidalMoveSeconds(distanceMm: Double, targetSpeedMmPerS: Double, accelMmPerS2: Double): Double {
         if (distanceMm <= MIN_MOTION_DIST_MM) {
             return 0.0
         }
@@ -151,11 +144,7 @@ object BambuGcodeEmitter {
         private val travelFeed = config.travelSpeedMmPerS.coerceAtLeast(MIN_FEEDRATE_MM_PER_S)
         private val zHop = config.zHopMm.coerceAtLeast(0.0)
 
-        fun emitLayer(
-            layer: SlicedLayer,
-            nozzleOther: Int,
-            bedOther: Int,
-        ) {
+        fun emitLayer(layer: SlicedLayer, nozzleOther: Int, bedOther: Int) {
             motionTimeSeconds += LAYER_CHANGE_OVERHEAD_S
             out.append("; CHANGE_LAYER\n")
             out.append("; Z_HEIGHT: ").append(fmt3(layer.zHeightMm)).append('\n')
@@ -211,11 +200,7 @@ object BambuGcodeEmitter {
             }
         }
 
-        private fun moveToStartIfNeeded(
-            sx: Double,
-            sy: Double,
-            sz: Double,
-        ) {
+        private fun moveToStartIfNeeded(sx: Double, sy: Double, sz: Double) {
             val jumpDist = distance3D(curX, curY, curZ, sx, sy, sz)
             if (jumpDist <= TRAVEL_JUMP_EPS_MM) {
                 return
@@ -257,12 +242,7 @@ object BambuGcodeEmitter {
             curZ = sz
         }
 
-        private fun emitTravelMove(
-            ex: Double,
-            ey: Double,
-            ez: Double,
-            feed: Double,
-        ) {
+        private fun emitTravelMove(ex: Double, ey: Double, ez: Double, feed: Double) {
             val moveLen = distance3D(curX, curY, curZ, ex, ey, ez)
             if (moveLen > MIN_TRAVEL_MOVE_MM) {
                 out
@@ -282,14 +262,7 @@ object BambuGcodeEmitter {
             }
         }
 
-        private fun emitExtrusionMove(
-            ex: Double,
-            ey: Double,
-            ez: Double,
-            feed: Double,
-            extrudedMm3: Double,
-            segAccel: Double,
-        ) {
+        private fun emitExtrusionMove(ex: Double, ey: Double, ez: Double, feed: Double, extrudedMm3: Double, segAccel: Double) {
             if (isRetracted && retLen > 0.0) {
                 out
                     .append("G1 E")
@@ -404,10 +377,7 @@ object BambuGcodeEmitter {
         }
     }
 
-    private fun appendFanCommands(
-        out: StringBuilder,
-        config: SlicerConfig,
-    ) {
+    private fun appendFanCommands(out: StringBuilder, config: SlicerConfig) {
         out.append("M106 P1 S").append(percentToPwm(config.fanMaxPercent)).append('\n')
         out.append("M106 P2 S").append(percentToPwm(config.auxFanPercent)).append('\n')
         out.append("M106 P3 S").append(percentToPwm(config.exhaustFanPercent)).append('\n')
@@ -459,10 +429,7 @@ object BambuGcodeEmitter {
         out.append("M84\n")
     }
 
-    private fun computeSlotUsages(
-        config: SlicerConfig,
-        slotVolumeMm3: Map<Int, Double>,
-    ): List<FilamentSlotUsage> {
+    private fun computeSlotUsages(config: SlicerConfig, slotVolumeMm3: Map<Int, Double>): List<FilamentSlotUsage> {
         val usages = mutableListOf<FilamentSlotUsage>()
         for ((slot1Based, volMm3) in slotVolumeMm3) {
             val slotCfg = config.amsSlots.firstOrNull { it.slot1Based == slot1Based }
@@ -484,20 +451,11 @@ object BambuGcodeEmitter {
         return usages
     }
 
-    private fun resolveFilamentForSlot(
-        config: SlicerConfig,
-        slot1Based: Int,
-    ): FilamentPreset =
+    private fun resolveFilamentForSlot(config: SlicerConfig, slot1Based: Int): FilamentPreset =
         config.amsSlots.firstOrNull { it.slot1Based == slot1Based }?.resolvedFilament()
             ?: config.activeFilament()
 
-    private fun verifyWithinBounds(
-        x: Double,
-        y: Double,
-        z: Double,
-        bounds: BoundingBox3,
-        plateName: String,
-    ) {
+    private fun verifyWithinBounds(x: Double, y: Double, z: Double, bounds: BoundingBox3, plateName: String) {
         val valid =
             x.isFinite() &&
                 y.isFinite() &&
@@ -517,14 +475,7 @@ object BambuGcodeEmitter {
         }
     }
 
-    private fun distance3D(
-        x0: Double,
-        y0: Double,
-        z0: Double,
-        x1: Double,
-        y1: Double,
-        z1: Double,
-    ): Double {
+    private fun distance3D(x0: Double, y0: Double, z0: Double, x1: Double, y1: Double, z1: Double): Double {
         val dx = x1 - x0
         val dy = y1 - y0
         val dz = z1 - z0

@@ -7,13 +7,7 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.CRC32
 import java.util.zip.Inflater
 
-internal data class DecodedPng(
-    val width: Int,
-    val height: Int,
-    val bitDepth: Int,
-    val colorType: Int,
-    val rgbaPixels: IntArray,
-)
+internal data class DecodedPng(val width: Int, val height: Int, val bitDepth: Int, val colorType: Int, val rgbaPixels: IntArray)
 
 internal object PngTestDecoder {
     private val EXPECTED_SIGNATURE =
@@ -90,10 +84,7 @@ internal object PngTestDecoder {
         return DecodedPng(width, height, bitDepth, colorType, pixels)
     }
 
-    private fun inflate(
-        compressed: ByteArray,
-        expectedSize: Int,
-    ): ByteArray {
+    private fun inflate(compressed: ByteArray, expectedSize: Int): ByteArray {
         val inflater = Inflater()
         return try {
             inflater.setInput(compressed)
@@ -115,12 +106,8 @@ internal object PngTestDecoder {
         }
     }
 
-    private fun readBigEndianInt(
-        bytes: ByteArray,
-        offset: Int,
-    ): Int =
-        ((bytes[offset].toInt() and 0xFF) shl 24) or
-            ((bytes[offset + 1].toInt() and 0xFF) shl 16) or
-            ((bytes[offset + 2].toInt() and 0xFF) shl 8) or
-            (bytes[offset + 3].toInt() and 0xFF)
+    private fun readBigEndianInt(bytes: ByteArray, offset: Int): Int = ((bytes[offset].toInt() and 0xFF) shl 24) or
+        ((bytes[offset + 1].toInt() and 0xFF) shl 16) or
+        ((bytes[offset + 2].toInt() and 0xFF) shl 8) or
+        (bytes[offset + 3].toInt() and 0xFF)
 }

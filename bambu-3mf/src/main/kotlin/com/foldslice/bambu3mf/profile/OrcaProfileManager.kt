@@ -31,14 +31,8 @@ enum class OrcaProfileType {
     UNKNOWN,
 }
 
-sealed class ProfileImportException(
-    message: String,
-    cause: Throwable? = null,
-) : RuntimeException(message, cause) {
-    class InvalidJson(
-        message: String,
-        cause: Throwable? = null,
-    ) : ProfileImportException(message, cause)
+sealed class ProfileImportException(message: String, cause: Throwable? = null) : RuntimeException(message, cause) {
+    class InvalidJson(message: String, cause: Throwable? = null) : ProfileImportException(message, cause)
 
     class InheritanceCycle(
         val chain: List<String>,
@@ -255,10 +249,7 @@ object OrcaProfileManager {
      * Exports the active process and active-filament parameters of [config] as pretty-printed
      * OrcaSlicer / Bambu Studio JSON that round-trips cleanly back through [importProfileJson].
      */
-    fun exportProcessAndFilamentJson(
-        config: SlicerConfig,
-        profileName: String,
-    ): String {
+    fun exportProcessAndFilamentJson(config: SlicerConfig, profileName: String): String {
         val printer = config.resolvedPrinter()
         val activeFilament = config.activeFilament()
         val activeSlot = config.amsSlots.firstOrNull { it.slot1Based == config.activeAmsSlot1Based }
@@ -302,10 +293,7 @@ object OrcaProfileManager {
         return prettyJson.encodeToString(JsonObject.serializer(), JsonObject(entries))
     }
 
-    private fun putExportQualityAndStrength(
-        entries: MutableMap<String, JsonElement>,
-        config: SlicerConfig,
-    ) {
+    private fun putExportQualityAndStrength(entries: MutableMap<String, JsonElement>, config: SlicerConfig) {
         entries["layer_height"] = JsonPrimitive(XmlSanitizer.formatDecimal(config.layerHeightMm, 2))
         entries["initial_layer_print_height"] = JsonPrimitive(XmlSanitizer.formatDecimal(config.firstLayerHeightMm, 2))
         entries["line_width"] = JsonPrimitive(XmlSanitizer.formatDecimal(config.defaultLineWidthMm, 2))
@@ -329,11 +317,7 @@ object OrcaProfileManager {
             )
     }
 
-    private fun putExportSpeedSupportAdhesion(
-        entries: MutableMap<String, JsonElement>,
-        config: SlicerConfig,
-        skirtLoopsForExport: Int,
-    ) {
+    private fun putExportSpeedSupportAdhesion(entries: MutableMap<String, JsonElement>, config: SlicerConfig, skirtLoopsForExport: Int) {
         entries["outer_wall_speed"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.outerWallSpeedMmPerS, 1))
         entries["inner_wall_speed"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.innerWallSpeedMmPerS, 1))
         entries["sparse_infill_speed"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.sparseInfillSpeedMmPerS, 1))
@@ -796,11 +780,7 @@ object OrcaProfileManager {
         }
     }
 
-    private fun resolveSupportMode(
-        current: SupportMode,
-        enableSupport: Boolean?,
-        parsedSupportType: SupportMode?,
-    ): SupportMode =
+    private fun resolveSupportMode(current: SupportMode, enableSupport: Boolean?, parsedSupportType: SupportMode?): SupportMode =
         when (enableSupport) {
             false -> SupportMode.OFF
             true -> parsedSupportType?.takeIf { it != SupportMode.OFF } ?: current.takeIf { it != SupportMode.OFF } ?: SupportMode.NORMAL
@@ -836,14 +816,13 @@ object OrcaProfileManager {
         }
     }
 
-    private fun parseInfillPattern(raw: String): InfillPattern? =
-        when (raw.trim().lowercase(Locale.US)) {
-            "gyroid" -> InfillPattern.GYROID
-            "grid" -> InfillPattern.GRID
-            "cubic", "adaptivecubic" -> InfillPattern.CUBIC
-            "rectilinear", "alignedrectilinear", "line", "monotonic" -> InfillPattern.RECTILINEAR
-            else -> null
-        }
+    private fun parseInfillPattern(raw: String): InfillPattern? = when (raw.trim().lowercase(Locale.US)) {
+        "gyroid" -> InfillPattern.GYROID
+        "grid" -> InfillPattern.GRID
+        "cubic", "adaptivecubic" -> InfillPattern.CUBIC
+        "rectilinear", "alignedrectilinear", "line", "monotonic" -> InfillPattern.RECTILINEAR
+        else -> null
+    }
 
     private fun parseWallOrder(raw: String): WallOrder? {
         val normalized = raw.trim().lowercase(Locale.US)
@@ -854,17 +833,13 @@ object OrcaProfileManager {
         }
     }
 
-    private fun parseAdhesionType(
-        raw: String,
-        skirtLoops: Int,
-    ): AdhesionType? =
-        when (raw.trim().lowercase(Locale.US)) {
-            "auto_brim", "auto" -> AdhesionType.AUTO
-            "no_brim", "none" -> if (skirtLoops > 0) AdhesionType.SKIRT else AdhesionType.NONE
-            "skirt" -> AdhesionType.SKIRT
-            "outer_only", "inner_only", "outer_and_inner", "brim" -> AdhesionType.BRIM
-            else -> null
-        }
+    private fun parseAdhesionType(raw: String, skirtLoops: Int): AdhesionType? = when (raw.trim().lowercase(Locale.US)) {
+        "auto_brim", "auto" -> AdhesionType.AUTO
+        "no_brim", "none" -> if (skirtLoops > 0) AdhesionType.SKIRT else AdhesionType.NONE
+        "skirt" -> AdhesionType.SKIRT
+        "outer_only", "inner_only", "outer_and_inner", "brim" -> AdhesionType.BRIM
+        else -> null
+    }
 
     private fun Map<String, JsonElement>.applyDouble(
         key: String,
@@ -890,10 +865,7 @@ object OrcaProfileManager {
         }
     }
 
-    private fun Map<String, JsonElement>.readDouble(
-        key: String,
-        warnings: MutableList<String>,
-    ): Double? {
+    private fun Map<String, JsonElement>.readDouble(key: String, warnings: MutableList<String>): Double? {
         val element = this[key] ?: return null
         val text =
             element
@@ -913,10 +885,7 @@ object OrcaProfileManager {
         return parsed
     }
 
-    private fun Map<String, JsonElement>.readBoolean(
-        key: String,
-        warnings: MutableList<String>,
-    ): Boolean? {
+    private fun Map<String, JsonElement>.readBoolean(key: String, warnings: MutableList<String>): Boolean? {
         val element = this[key] ?: return null
         val unwrapped = element.unwrapSingleElement()
         val prim = unwrapped as? JsonPrimitive
@@ -938,12 +907,11 @@ object OrcaProfileManager {
 
     private fun JsonObject.readString(key: String): String? = this[key]?.asUnwrappedString()
 
-    private fun JsonElement.unwrapSingleElement(): JsonElement =
-        if (this is JsonArray && this.isNotEmpty()) {
-            this[0]
-        } else {
-            this
-        }
+    private fun JsonElement.unwrapSingleElement(): JsonElement = if (this is JsonArray && this.isNotEmpty()) {
+        this[0]
+    } else {
+        this
+    }
 
     private fun JsonElement.asUnwrappedString(): String? {
         val unwrapped = unwrapSingleElement()
@@ -953,9 +921,7 @@ object OrcaProfileManager {
         return (unwrapped as? JsonPrimitive)?.content
     }
 
-    private class MutableConfigState(
-        base: SlicerConfig,
-    ) {
+    private class MutableConfigState(base: SlicerConfig) {
         var printer: PrinterPreset = base.resolvedPrinter()
         var printerPresetId: String = base.printerPresetId
         var nozzleDiameterMm: Double = base.nozzleDiameterMm
@@ -1111,12 +1077,7 @@ object OrcaProfileManager {
             )
         }
 
-        private fun clampTemp(
-            value: Int,
-            maxAllowed: Int,
-            label: String,
-            warnings: MutableList<String>,
-        ): Int {
+        private fun clampTemp(value: Int, maxAllowed: Int, label: String, warnings: MutableList<String>): Int {
             val clamped = value.coerceIn(0, maxAllowed)
             if (clamped != value) {
                 warnings += "$label ${value}C clamped to ${clamped}C for ${printer.displayName}."

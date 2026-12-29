@@ -54,13 +54,13 @@ class MeshTransformTest {
                 name = "Arch",
                 mesh = arch,
                 transform =
-                    Transform3D(
-                        translationX = 120.0,
-                        translationY = 120.0,
-                        translationZ = 18.0,
-                        rotationXDeg = 12.0,
-                        rotationZDeg = 27.0,
-                    ),
+                Transform3D(
+                    translationX = 120.0,
+                    translationY = 120.0,
+                    translationZ = 18.0,
+                    rotationXDeg = 12.0,
+                    rotationZDeg = 27.0,
+                ),
             )
         val flattened = MeshTransformOps.layFlatOnFace(obj, slopeIndex)
         val finalNormal = flattened.transformedMesh().triangles[slopeIndex].unitNormal

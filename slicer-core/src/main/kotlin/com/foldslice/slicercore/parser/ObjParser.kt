@@ -9,11 +9,7 @@ import java.io.InputStream
 import java.io.InputStreamReader
 
 internal class ObjParser : FormatMeshParser {
-    override fun parse(
-        fileName: String,
-        input: InputStream,
-        declaredSizeBytes: Long?,
-    ): List<Mesh3D> {
+    override fun parse(fileName: String, input: InputStream, declaredSizeBytes: Long?): List<Mesh3D> {
         val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
         val vertices = mutableListOf<Vec3>()
         val collector = TriangleCollector()
@@ -61,10 +57,7 @@ internal class ObjParser : FormatMeshParser {
         return meshes
     }
 
-    private fun parseVertex(
-        tokens: List<String>,
-        collector: TriangleCollector,
-    ): Vec3 {
+    private fun parseVertex(tokens: List<String>, collector: TriangleCollector): Vec3 {
         if (tokens.size < 4) {
             throw SlicerException.MalformedFormat("OBJ vertex line requires at least 3 coordinates.")
         }
@@ -74,10 +67,7 @@ internal class ObjParser : FormatMeshParser {
         return collector.validateVertex(x, y, z)
     }
 
-    private fun parseCoord(
-        token: String,
-        axis: String,
-    ): Double {
+    private fun parseCoord(token: String, axis: String): Double {
         val value =
             token.toDoubleOrNull()
                 ?: throw SlicerException.MalformedFormat("Invalid OBJ $axis coordinate: '$token'.")
@@ -87,12 +77,7 @@ internal class ObjParser : FormatMeshParser {
         return value
     }
 
-    private fun parseFace(
-        tokens: List<String>,
-        vertices: List<Vec3>,
-        collector: TriangleCollector,
-        target: MutableList<Triangle>,
-    ) {
+    private fun parseFace(tokens: List<String>, vertices: List<Vec3>, collector: TriangleCollector, target: MutableList<Triangle>) {
         val vertexCount = tokens.size - 1
         if (vertexCount < 3) {
             throw SlicerException.MalformedFormat("OBJ face requires at least 3 vertices, got $vertexCount.")
@@ -112,10 +97,7 @@ internal class ObjParser : FormatMeshParser {
         }
     }
 
-    private fun resolveVertexIndex(
-        faceToken: String,
-        vertexCount: Int,
-    ): Int {
+    private fun resolveVertexIndex(faceToken: String, vertexCount: Int): Int {
         val indexText = faceToken.substringBefore('/')
         val rawIndex =
             indexText.toIntOrNull()

@@ -20,10 +20,7 @@ sealed class MqttPacket {
         val cleanSession: Boolean = true,
     ) : MqttPacket()
 
-    data class ConnAck(
-        val sessionPresent: Boolean,
-        val returnCode: Int,
-    ) : MqttPacket()
+    data class ConnAck(val sessionPresent: Boolean, val returnCode: Int) : MqttPacket()
 
     data class Publish(
         val topic: String,
@@ -55,20 +52,11 @@ sealed class MqttPacket {
         }
     }
 
-    data class PubAck(
-        val packetId: Int,
-    ) : MqttPacket()
+    data class PubAck(val packetId: Int) : MqttPacket()
 
-    data class Subscribe(
-        val packetId: Int,
-        val topicFilter: String,
-        val qos: Int = 0,
-    ) : MqttPacket()
+    data class Subscribe(val packetId: Int, val topicFilter: String, val qos: Int = 0) : MqttPacket()
 
-    data class SubAck(
-        val packetId: Int,
-        val returnCodes: List<Int>,
-    ) : MqttPacket()
+    data class SubAck(val packetId: Int, val returnCodes: List<Int>) : MqttPacket()
 
     data object PingReq : MqttPacket()
 
@@ -175,10 +163,7 @@ object MqttCodec {
         }
     }
 
-    fun writePacket(
-        output: OutputStream,
-        packet: MqttPacket,
-    ) {
+    fun writePacket(output: OutputStream, packet: MqttPacket) {
         output.write(encodePacket(packet))
         output.flush()
     }
@@ -254,10 +239,7 @@ object MqttCodec {
         }
     }
 
-    private fun encodeConnectBody(
-        packet: MqttPacket.Connect,
-        body: ByteArrayOutputStream,
-    ): Int {
+    private fun encodeConnectBody(packet: MqttPacket.Connect, body: ByteArrayOutputStream): Int {
         require(packet.keepAliveSeconds in 0..MAX_UINT16) {
             "MQTT keepAliveSeconds must be in 0..$MAX_UINT16, got ${packet.keepAliveSeconds}."
         }
@@ -275,10 +257,7 @@ object MqttCodec {
         return PACKET_TYPE_CONNECT shl TYPE_SHIFT
     }
 
-    private fun encodePublishBody(
-        packet: MqttPacket.Publish,
-        body: ByteArrayOutputStream,
-    ): Int {
+    private fun encodePublishBody(packet: MqttPacket.Publish, body: ByteArrayOutputStream): Int {
         if (packet.qos !in 0..1) {
             throw BambuLanException.ProtocolError("Unsupported outbound MQTT PUBLISH QoS: ${packet.qos}.")
         }
@@ -300,10 +279,7 @@ object MqttCodec {
         return (PACKET_TYPE_PUBLISH shl TYPE_SHIFT) or flags
     }
 
-    private fun decodeConnect(
-        flags: Int,
-        body: ByteArrayInputStream,
-    ): MqttPacket.Connect {
+    private fun decodeConnect(flags: Int, body: ByteArrayInputStream): MqttPacket.Connect {
         requireZeroFlags(flags, "CONNECT")
         val protocolName = readUtf8String(body)
         if (protocolName != PROTOCOL_NAME) {
@@ -329,11 +305,7 @@ object MqttCodec {
         )
     }
 
-    private fun decodeConnAck(
-        flags: Int,
-        body: ByteArrayInputStream,
-        remainingLength: Int,
-    ): MqttPacket.ConnAck {
+    private fun decodeConnAck(flags: Int, body: ByteArrayInputStream, remainingLength: Int): MqttPacket.ConnAck {
         requireZeroFlags(flags, "CONNACK")
         if (remainingLength != 2) {
             throw BambuLanException.ProtocolError("Invalid MQTT CONNACK remaining length: $remainingLength.")
@@ -346,10 +318,7 @@ object MqttCodec {
         )
     }
 
-    private fun decodePublish(
-        flags: Int,
-        body: ByteArrayInputStream,
-    ): MqttPacket.Publish {
+    private fun decodePublish(flags: Int, body: ByteArrayInputStream): MqttPacket.Publish {
         val dup = (flags and PUBLISH_DUP_FLAG) != 0
         val qos = (flags ushr PUBLISH_QOS_SHIFT) and PUBLISH_QOS_MASK
         val retain = (flags and PUBLISH_RETAIN_FLAG) != 0
@@ -369,11 +338,7 @@ object MqttCodec {
         )
     }
 
-    private fun decodePubAck(
-        flags: Int,
-        body: ByteArrayInputStream,
-        remainingLength: Int,
-    ): MqttPacket.PubAck {
+    private fun decodePubAck(flags: Int, body: ByteArrayInputStream, remainingLength: Int): MqttPacket.PubAck {
         requireZeroFlags(flags, "PUBACK")
         if (remainingLength != 2) {
             throw BambuLanException.ProtocolError("Invalid MQTT PUBACK remaining length: $remainingLength.")
@@ -381,10 +346,7 @@ object MqttCodec {
         return MqttPacket.PubAck(packetId = readUInt16(body))
     }
 
-    private fun decodeSubscribe(
-        flags: Int,
-        body: ByteArrayInputStream,
-    ): MqttPacket.Subscribe {
+    private fun decodeSubscribe(flags: Int, body: ByteArrayInputStream): MqttPacket.Subscribe {
         if (flags != SUBSCRIBE_FIXED_FLAGS) {
             throw BambuLanException.ProtocolError("Invalid MQTT SUBSCRIBE fixed header flags: $flags.")
         }
@@ -398,11 +360,7 @@ object MqttCodec {
         return MqttPacket.Subscribe(packetId = packetId, topicFilter = topicFilter, qos = qos)
     }
 
-    private fun decodeSubAck(
-        flags: Int,
-        body: ByteArrayInputStream,
-        remainingLength: Int,
-    ): MqttPacket.SubAck {
+    private fun decodeSubAck(flags: Int, body: ByteArrayInputStream, remainingLength: Int): MqttPacket.SubAck {
         requireZeroFlags(flags, "SUBACK")
         if (remainingLength < 3) {
             throw BambuLanException.ProtocolError("Invalid MQTT SUBACK remaining length: $remainingLength.")
@@ -415,12 +373,7 @@ object MqttCodec {
         return MqttPacket.SubAck(packetId = packetId, returnCodes = returnCodes)
     }
 
-    private fun <T : MqttPacket> decodeEmptyPacket(
-        flags: Int,
-        remainingLength: Int,
-        name: String,
-        packet: T,
-    ): T {
+    private fun <T : MqttPacket> decodeEmptyPacket(flags: Int, remainingLength: Int, name: String, packet: T): T {
         requireZeroFlags(flags, name)
         if (remainingLength != 0) {
             throw BambuLanException.ProtocolError("Invalid MQTT $name remaining length: $remainingLength.")
@@ -428,28 +381,19 @@ object MqttCodec {
         return packet
     }
 
-    private fun requireZeroFlags(
-        flags: Int,
-        name: String,
-    ) {
+    private fun requireZeroFlags(flags: Int, name: String) {
         if (flags != 0) {
             throw BambuLanException.ProtocolError("Invalid MQTT $name fixed header flags: $flags.")
         }
     }
 
-    private fun ensureConsumed(
-        body: ByteArrayInputStream,
-        name: String,
-    ) {
+    private fun ensureConsumed(body: ByteArrayInputStream, name: String) {
         if (body.available() != 0) {
             throw BambuLanException.ProtocolError("Unexpected trailing bytes in MQTT $name packet.")
         }
     }
 
-    private fun writeUtf8String(
-        output: ByteArrayOutputStream,
-        value: String,
-    ) {
+    private fun writeUtf8String(output: ByteArrayOutputStream, value: String) {
         val bytes = value.toByteArray(StandardCharsets.UTF_8)
         if (bytes.size > MAX_UINT16) {
             throw BambuLanException.ProtocolError("MQTT UTF-8 string exceeds $MAX_UINT16 bytes.")
@@ -464,11 +408,7 @@ object MqttCodec {
         return String(bytes, StandardCharsets.UTF_8)
     }
 
-    private fun writeUInt16(
-        output: ByteArrayOutputStream,
-        value: Int,
-        validatePacketId: Boolean,
-    ) {
+    private fun writeUInt16(output: ByteArrayOutputStream, value: Int, validatePacketId: Boolean) {
         val minValue = if (validatePacketId) 1 else 0
         require(value in minValue..MAX_UINT16) {
             "MQTT uint16 value must be in $minValue..$MAX_UINT16, got $value."
@@ -491,10 +431,7 @@ object MqttCodec {
         return value and BYTE_MASK
     }
 
-    private fun readExactBytes(
-        input: InputStream,
-        length: Int,
-    ): ByteArray {
+    private fun readExactBytes(input: InputStream, length: Int): ByteArray {
         if (length == 0) {
             return ByteArray(0)
         }

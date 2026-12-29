@@ -50,10 +50,7 @@ object ApkPageAlignmentVerifier {
         val loadSegmentCount: Int,
     )
 
-    data class VerificationReport(
-        val apkFile: File,
-        val verifiedLibraries: List<VerifiedSharedLibrary>,
-    )
+    data class VerificationReport(val apkFile: File, val verifiedLibraries: List<VerifiedSharedLibrary>)
 
     fun verifyApk(apkFile: File): VerificationReport {
         require(apkFile.isFile && apkFile.length() >= EOCD_MIN_BYTES) {
@@ -96,10 +93,7 @@ object ApkPageAlignmentVerifier {
         return VerificationReport(apkFile = apkFile, verifiedLibraries = verified)
     }
 
-    fun verifyElf64Bytes(
-        elfBytes: ByteArray,
-        label: String = "in-memory.so",
-    ): Pair<Int, Long> {
+    fun verifyElf64Bytes(elfBytes: ByteArray, label: String = "in-memory.so"): Pair<Int, Long> {
         require(elfBytes.size >= ELF_HEADER_MIN_BYTES) {
             "ELF binary '$label' is truncated (${elfBytes.size} bytes < $ELF_HEADER_MIN_BYTES bytes)."
         }
@@ -134,25 +128,14 @@ object ApkPageAlignmentVerifier {
         return loadCount to minAlign
     }
 
-    private data class ZipCdEntry(
-        val name: String,
-        val compressionMethod: Int,
-        val uncompressedSize: Long,
-        val localHeaderOffset: Long,
-    )
+    private data class ZipCdEntry(val name: String, val compressionMethod: Int, val uncompressedSize: Long, val localHeaderOffset: Long)
 
-    private data class ElfLoadSummary(
-        val loadCount: Int,
-        val minLoadAlign: Long,
-    )
+    private data class ElfLoadSummary(val loadCount: Int, val minLoadAlign: Long)
 
     private fun isNativeSharedLibraryEntry(entryName: String): Boolean =
         entryName.startsWith("lib/") && entryName.endsWith(".so") && !entryName.endsWith("/")
 
-    private fun parseAndValidateAbi(
-        entryName: String,
-        apkName: String,
-    ): String {
+    private fun parseAndValidateAbi(entryName: String, apkName: String): String {
         val segments = entryName.split('/')
         check(segments.size == 3 && segments[0] == "lib") {
             "Unexpected native library path layout '$entryName' in $apkName (expected lib/<abi>/<name>.so)."
@@ -164,10 +147,7 @@ object ApkPageAlignmentVerifier {
         return abi
     }
 
-    private fun readCentralDirectoryEntries(
-        raf: RandomAccessFile,
-        apkName: String,
-    ): List<ZipCdEntry> {
+    private fun readCentralDirectoryEntries(raf: RandomAccessFile, apkName: String): List<ZipCdEntry> {
         val fileLength = raf.length()
         val searchBytes = minOf(fileLength, (EOCD_MIN_BYTES + ZIP_MAX_COMMENT_BYTES).toLong()).toInt()
         val tail = ByteArray(searchBytes)
@@ -235,11 +215,7 @@ object ApkPageAlignmentVerifier {
         return entries
     }
 
-    private fun resolveLocalEntryDataOffset(
-        raf: RandomAccessFile,
-        entry: ZipCdEntry,
-        apkName: String,
-    ): Long {
+    private fun resolveLocalEntryDataOffset(raf: RandomAccessFile, entry: ZipCdEntry, apkName: String): Long {
         check(entry.localHeaderOffset + LOCAL_FIXED_HEADER_BYTES <= raf.length()) {
             "Local file header for '${entry.name}' exceeds APK length in $apkName."
         }
@@ -317,10 +293,7 @@ object ApkPageAlignmentVerifier {
         return ElfLoadSummary(loadCount = loadCount, minLoadAlign = minAlign)
     }
 
-    private fun validateElfMagicAndClass(
-        header: ByteArray,
-        label: String,
-    ) {
+    private fun validateElfMagicAndClass(header: ByteArray, label: String) {
         val hasMagic =
             header[0] == ELF_MAGIC_0 &&
                 header[1] == ELF_MAGIC_1 &&
@@ -335,23 +308,13 @@ object ApkPageAlignmentVerifier {
         }
     }
 
-    private fun resolveElfByteOrder(
-        eiData: Int,
-        label: String,
-    ): ByteOrder =
-        when (eiData) {
-            ELF_DATA_LSB -> ByteOrder.LITTLE_ENDIAN
-            ELF_DATA_MSB -> ByteOrder.BIG_ENDIAN
-            else -> throw IllegalStateException("Unsupported ELF EI_DATA endianness $eiData in '$label'.")
-        }
+    private fun resolveElfByteOrder(eiData: Int, label: String): ByteOrder = when (eiData) {
+        ELF_DATA_LSB -> ByteOrder.LITTLE_ENDIAN
+        ELF_DATA_MSB -> ByteOrder.BIG_ENDIAN
+        else -> throw IllegalStateException("Unsupported ELF EI_DATA endianness $eiData in '$label'.")
+    }
 
-    private fun validateProgramHeaderBounds(
-        phOff: Long,
-        phEntSize: Int,
-        phNum: Int,
-        totalSize: Long,
-        label: String,
-    ) {
+    private fun validateProgramHeaderBounds(phOff: Long, phEntSize: Int, phNum: Int, totalSize: Long, label: String) {
         check(phEntSize >= ELF64_PHDR_MIN_BYTES && phNum > 0) {
             "Invalid ELF64 program header metadata (e_phentsize=$phEntSize, e_phnum=$phNum) in '$label'."
         }
@@ -361,13 +324,7 @@ object ApkPageAlignmentVerifier {
         }
     }
 
-    private fun validateLoadSegmentAlignment(
-        pAlign: Long,
-        pVaddr: Long,
-        pOffset: Long,
-        segmentIndex: Int,
-        label: String,
-    ) {
+    private fun validateLoadSegmentAlignment(pAlign: Long, pVaddr: Long, pOffset: Long, segmentIndex: Int, label: String) {
         check(pAlign >= PAGE_ALIGNMENT_16KB) {
             "ELF64 PT_LOAD segment #$segmentIndex in '$label' has p_align=0x${pAlign.toString(16)} " +
                 "($pAlign bytes) < required 0x4000 (16384 bytes) for 16KB page compatibility."

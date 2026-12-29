@@ -43,9 +43,9 @@ class ToolpathBufferBuilderTest {
         val plate =
             makePlate(
                 layers =
-                    listOf(
-                        SlicedLayer(index = 0, zHeightMm = 0.2, layerHeightMm = 0.2, segments = segments),
-                    ),
+                listOf(
+                    SlicedLayer(index = 0, zHeightMm = 0.2, layerHeightMm = 0.2, segments = segments),
+                ),
             )
 
         val packed = ToolpathBufferBuilder.build(plate)
@@ -89,11 +89,11 @@ class ToolpathBufferBuilderTest {
                 zHeightMm = 0.6,
                 layerHeightMm = 0.2,
                 segments =
-                    listOf(
-                        segment(0f, 0.6f, MoveType.OUTER_WALL),
-                        segment(1f, 0.6f, MoveType.TRAVEL),
-                        segment(2f, 0.6f, MoveType.SPARSE_INFILL),
-                    ),
+                listOf(
+                    segment(0f, 0.6f, MoveType.OUTER_WALL),
+                    segment(1f, 0.6f, MoveType.TRAVEL),
+                    segment(2f, 0.6f, MoveType.SPARSE_INFILL),
+                ),
             )
         val layer0 =
             SlicedLayer(
@@ -101,10 +101,10 @@ class ToolpathBufferBuilderTest {
                 zHeightMm = 0.2,
                 layerHeightMm = 0.2,
                 segments =
-                    listOf(
-                        segment(0f, 0.2f, MoveType.SKIRT_BRIM),
-                        segment(1f, 0.2f, MoveType.TRAVEL),
-                    ),
+                listOf(
+                    segment(0f, 0.2f, MoveType.SKIRT_BRIM),
+                    segment(1f, 0.2f, MoveType.TRAVEL),
+                ),
             )
         val emptyLayer1 = SlicedLayer(index = 1, zHeightMm = 0.4, layerHeightMm = 0.2, segments = emptyList())
 
@@ -166,20 +166,20 @@ class ToolpathBufferBuilderTest {
         val plate =
             makePlate(
                 layers =
-                    listOf(
-                        SlicedLayer(
-                            index = 0,
-                            zHeightMm = 0.2,
-                            layerHeightMm = 0.2,
-                            segments =
-                                listOf(
-                                    segment(0f, 0.2f, MoveType.OUTER_WALL),
-                                    ToolpathSegment(Float.NaN, 0f, 0.2f, 5f, 5f, 0.2f, MoveType.INNER_WALL),
-                                    ToolpathSegment(0f, 0f, Float.POSITIVE_INFINITY, 5f, 5f, 0.2f, MoveType.TRAVEL),
-                                    segment(2f, 0.2f, MoveType.SUPPORT),
-                                ),
+                listOf(
+                    SlicedLayer(
+                        index = 0,
+                        zHeightMm = 0.2,
+                        layerHeightMm = 0.2,
+                        segments =
+                        listOf(
+                            segment(0f, 0.2f, MoveType.OUTER_WALL),
+                            ToolpathSegment(Float.NaN, 0f, 0.2f, 5f, 5f, 0.2f, MoveType.INNER_WALL),
+                            ToolpathSegment(0f, 0f, Float.POSITIVE_INFINITY, 5f, 5f, 0.2f, MoveType.TRAVEL),
+                            segment(2f, 0.2f, MoveType.SUPPORT),
                         ),
                     ),
+                ),
             )
 
         val packed = ToolpathBufferBuilder.build(plate)
@@ -189,42 +189,36 @@ class ToolpathBufferBuilderTest {
         assertTrue(packed.vertexData.all { it.isFinite() })
     }
 
-    private fun segment(
-        x: Float,
-        z: Float,
-        moveType: MoveType,
-    ): ToolpathSegment =
-        ToolpathSegment(
-            startX = x,
-            startY = 0.0f,
-            startZ = z,
-            endX = x + 10.0f,
-            endY = 0.0f,
-            endZ = z,
-            moveType = moveType,
-            extrudedMm3 = if (moveType == MoveType.TRAVEL) 0.0 else 0.4,
-        )
+    private fun segment(x: Float, z: Float, moveType: MoveType): ToolpathSegment = ToolpathSegment(
+        startX = x,
+        startY = 0.0f,
+        startZ = z,
+        endX = x + 10.0f,
+        endY = 0.0f,
+        endZ = z,
+        moveType = moveType,
+        extrudedMm3 = if (moveType == MoveType.TRAVEL) 0.0 else 0.4,
+    )
 
-    private fun makePlate(layers: List<SlicedLayer>): SlicedPlate =
-        SlicedPlate(
-            plateName = "Test Plate",
-            printerPreset = BuiltInPrinters.H2C,
-            config = SlicerConfig.fromPresets(printer = BuiltInPrinters.H2C),
-            layers = layers,
-            gcode = "",
-            summary =
-                PrintSummary(
-                    estimatedTimeSeconds = 0,
-                    totalFilamentGrams = 0.0,
-                    totalFilamentMeters = 0.0,
-                    totalCostUsd = 0.0,
-                    peakNozzleTempC = 220,
-                    peakBedTempC = 55,
-                    peakChamberTempC = 0,
-                    slotUsages = emptyList(),
-                    layerCount = layers.size,
-                ),
-        )
+    private fun makePlate(layers: List<SlicedLayer>): SlicedPlate = SlicedPlate(
+        plateName = "Test Plate",
+        printerPreset = BuiltInPrinters.H2C,
+        config = SlicerConfig.fromPresets(printer = BuiltInPrinters.H2C),
+        layers = layers,
+        gcode = "",
+        summary =
+        PrintSummary(
+            estimatedTimeSeconds = 0,
+            totalFilamentGrams = 0.0,
+            totalFilamentMeters = 0.0,
+            totalCostUsd = 0.0,
+            peakNozzleTempC = 220,
+            peakBedTempC = 55,
+            peakChamberTempC = 0,
+            slotUsages = emptyList(),
+            layerCount = layers.size,
+        ),
+    )
 
     companion object {
         private const val EPSILON: Float = 1e-6f

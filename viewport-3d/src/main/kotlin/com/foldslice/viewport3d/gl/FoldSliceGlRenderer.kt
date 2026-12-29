@@ -48,9 +48,7 @@ data class ViewportRenderState(
  *
  * All mutable camera, state, and GPU handle fields are accessed exclusively on the GL thread.
  */
-class FoldSliceGlRenderer(
-    initialState: ViewportRenderState = ViewportRenderState(),
-) : GLSurfaceView.Renderer {
+class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderState()) : GLSurfaceView.Renderer {
     private val camera = OrbitCamera(initialPrinter = initialState.printer)
     private var state: ViewportRenderState = initialState
     private var preparedObjects: List<PreparedObjectDraw> = emptyList()
@@ -79,10 +77,7 @@ class FoldSliceGlRenderer(
         preparedObjects = prepareObjectDraws(initialState)
     }
 
-    override fun onSurfaceCreated(
-        unused: GL10?,
-        config: EGLConfig?,
-    ) {
+    override fun onSurfaceCreated(unused: GL10?, config: EGLConfig?) {
         // After EGL context recreation old GL handles are already invalid; drop them without deleting.
         colorProgram = null
         meshProgram = null
@@ -113,11 +108,7 @@ class FoldSliceGlRenderer(
         syncToolpathBuffers()
     }
 
-    override fun onSurfaceChanged(
-        unused: GL10?,
-        width: Int,
-        height: Int,
-    ) {
+    override fun onSurfaceChanged(unused: GL10?, width: Int, height: Int) {
         viewportWidth = width.coerceAtLeast(1)
         viewportHeight = height.coerceAtLeast(1)
         GLES30.glViewport(0, 0, viewportWidth, viewportHeight)
@@ -177,10 +168,7 @@ class FoldSliceGlRenderer(
         }
     }
 
-    fun orbit(
-        deltaAzimuthRad: Double,
-        deltaElevationRad: Double,
-    ) {
+    fun orbit(deltaAzimuthRad: Double, deltaElevationRad: Double) {
         camera.orbit(deltaAzimuthRad, deltaElevationRad)
     }
 
@@ -188,10 +176,7 @@ class FoldSliceGlRenderer(
         camera.zoom(scaleFactor)
     }
 
-    fun pan(
-        deltaScreenX: Float,
-        deltaScreenY: Float,
-    ) {
+    fun pan(deltaScreenX: Float, deltaScreenY: Float) {
         camera.panOnPlate(
             deltaScreenX = deltaScreenX,
             deltaScreenY = deltaScreenY,
@@ -206,10 +191,7 @@ class FoldSliceGlRenderer(
 
     fun isLayFlatPickMode(): Boolean = state.isLayFlatPickMode
 
-    fun pickAtScreenPoint(
-        touchX: Float,
-        touchY: Float,
-    ): ObjectHit? {
+    fun pickAtScreenPoint(touchX: Float, touchY: Float): ObjectHit? {
         if (state.objects.isEmpty()) {
             return null
         }
@@ -273,13 +255,7 @@ class FoldSliceGlRenderer(
         GLES30.glUseProgram(0)
     }
 
-    private fun drawMeshes(
-        viewProj: FloatArray,
-        eyeX: Float,
-        eyeY: Float,
-        eyeZ: Float,
-        ghosted: Boolean,
-    ) {
+    private fun drawMeshes(viewProj: FloatArray, eyeX: Float, eyeY: Float, eyeZ: Float, ghosted: Boolean) {
         val program = meshProgram ?: return
         if (preparedObjects.isEmpty()) {
             return
@@ -533,27 +509,18 @@ class FoldSliceGlRenderer(
         }
     }
 
-    private fun createDirectFloatBuffer(data: FloatArray): FloatBuffer =
-        ByteBuffer
-            .allocateDirect(data.size * ToolpathBufferBuilder.BYTES_PER_FLOAT)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-            .apply {
-                put(data)
-                position(0)
-            }
+    private fun createDirectFloatBuffer(data: FloatArray): FloatBuffer = ByteBuffer
+        .allocateDirect(data.size * ToolpathBufferBuilder.BYTES_PER_FLOAT)
+        .order(ByteOrder.nativeOrder())
+        .asFloatBuffer()
+        .apply {
+            put(data)
+            position(0)
+        }
 
-    private data class PlateCacheKey(
-        val printer: PrinterPreset,
-        val themeMode: ViewportThemeMode,
-        val hotendMode: HotendMode,
-    )
+    private data class PlateCacheKey(val printer: PrinterPreset, val themeMode: ViewportThemeMode, val hotendMode: HotendMode)
 
-    private data class CachedMeshVbo(
-        val sourceMesh: Mesh3D,
-        val vboId: Int,
-        val vertexCount: Int,
-    )
+    private data class CachedMeshVbo(val sourceMesh: Mesh3D, val vboId: Int, val vertexCount: Int)
 
     private data class PreparedObjectDraw(
         val objectId: String,
@@ -754,14 +721,7 @@ class FoldSliceGlRenderer(
             )
         }
 
-        private fun appendGridLines(
-            out: FloatArrayBuilder,
-            width: Float,
-            depth: Float,
-            stepMm: Float,
-            z: Float,
-            rgba: FloatArray,
-        ) {
+        private fun appendGridLines(out: FloatArrayBuilder, width: Float, depth: Float, stepMm: Float, z: Float, rgba: FloatArray) {
             val majorStep = Viewport3dDefaults.BUILD_PLATE_MAJOR_GRID_MM
             val isMinorPass = stepMm < majorStep - GRID_EPSILON_MM
             val xSteps = ceil((width / stepMm).toDouble()).toInt()
@@ -798,10 +758,7 @@ class FoldSliceGlRenderer(
             out.appendRectXY(x0, x1, y0, y1, zTop, rgba)
         }
 
-        private fun isMultipleOf(
-            value: Float,
-            step: Float,
-        ): Boolean {
+        private fun isMultipleOf(value: Float, step: Float): Boolean {
             val remainder = value % step
             return remainder < GRID_EPSILON_MM || (step - remainder) < GRID_EPSILON_MM
         }
@@ -887,28 +844,20 @@ private class PlatePalette(
                 axisZColor = floatArrayOf(0.26f, 0.65f, 0.96f, 1.0f),
             )
 
-        fun forTheme(theme: ViewportThemeMode): PlatePalette =
-            when (theme) {
-                ViewportThemeMode.LIGHT -> LIGHT_PALETTE
-                ViewportThemeMode.DARK -> DARK_PALETTE
-                ViewportThemeMode.AMOLED_BLACK -> AMOLED_PALETTE
-            }
+        fun forTheme(theme: ViewportThemeMode): PlatePalette = when (theme) {
+            ViewportThemeMode.LIGHT -> LIGHT_PALETTE
+            ViewportThemeMode.DARK -> DARK_PALETTE
+            ViewportThemeMode.AMOLED_BLACK -> AMOLED_PALETTE
+        }
     }
 }
 
-private class FloatArrayBuilder(
-    initialCapacity: Int = 256,
-) {
+private class FloatArrayBuilder(initialCapacity: Int = 256) {
     private var buffer = FloatArray(initialCapacity)
     var size: Int = 0
         private set
 
-    fun appendVertex(
-        x: Float,
-        y: Float,
-        z: Float,
-        rgba: FloatArray,
-    ) {
+    fun appendVertex(x: Float, y: Float, z: Float, rgba: FloatArray) {
         ensureCapacity(ToolpathBufferBuilder.FLOATS_PER_VERTEX)
         buffer[size++] = x
         buffer[size++] = y
@@ -919,41 +868,19 @@ private class FloatArrayBuilder(
         buffer[size++] = rgba[3]
     }
 
-    fun appendLine(
-        x0: Float,
-        y0: Float,
-        z0: Float,
-        x1: Float,
-        y1: Float,
-        z1: Float,
-        rgba: FloatArray,
-    ) {
+    fun appendLine(x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, rgba: FloatArray) {
         appendVertex(x0, y0, z0, rgba)
         appendVertex(x1, y1, z1, rgba)
     }
 
-    fun appendRectXY(
-        x0: Float,
-        x1: Float,
-        y0: Float,
-        y1: Float,
-        z: Float,
-        rgba: FloatArray,
-    ) {
+    fun appendRectXY(x0: Float, x1: Float, y0: Float, y1: Float, z: Float, rgba: FloatArray) {
         appendLine(x0, y0, z, x1, y0, z, rgba)
         appendLine(x1, y0, z, x1, y1, z, rgba)
         appendLine(x1, y1, z, x0, y1, z, rgba)
         appendLine(x0, y1, z, x0, y0, z, rgba)
     }
 
-    fun appendQuadXY(
-        x0: Float,
-        x1: Float,
-        y0: Float,
-        y1: Float,
-        z: Float,
-        rgba: FloatArray,
-    ) {
+    fun appendQuadXY(x0: Float, x1: Float, y0: Float, y1: Float, z: Float, rgba: FloatArray) {
         appendVertex(x0, y0, z, rgba)
         appendVertex(x1, y0, z, rgba)
         appendVertex(x1, y1, z, rgba)
@@ -962,10 +889,7 @@ private class FloatArrayBuilder(
         appendVertex(x0, y1, z, rgba)
     }
 
-    fun copyInto(
-        destination: FloatArray,
-        destinationOffset: Int,
-    ): Int {
+    fun copyInto(destination: FloatArray, destinationOffset: Int): Int {
         buffer.copyInto(destination, destinationOffset, 0, size)
         return destinationOffset + size
     }

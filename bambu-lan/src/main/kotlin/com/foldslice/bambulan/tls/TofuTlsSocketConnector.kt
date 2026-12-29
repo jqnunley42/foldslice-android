@@ -27,18 +27,12 @@ import javax.net.ssl.X509TrustManager
  * Unpinned connections and pin mismatches abort during the TLS handshake before any application
  * credentials (`USER bblp` / `PASS` or MQTT `CONNECT`) can ever be transmitted over the wire.
  */
-class TofuTlsSocketConnector(
-    private val socketFactoryProvider: SocketFactoryProvider = SocketFactoryProvider.DEFAULT,
-) {
+class TofuTlsSocketConnector(private val socketFactoryProvider: SocketFactoryProvider = SocketFactoryProvider.DEFAULT) {
     /**
      * Connects to [host]:[port], captures the server's leaf X.509 certificate metadata and
      * canonical SHA-256 fingerprint, and closes the socket immediately without sending payload data.
      */
-    fun probeCertificate(
-        host: String,
-        port: Int,
-        timeoutMs: Int = DEFAULT_PROBE_TIMEOUT_MS,
-    ): ServerCertificateInfo {
+    fun probeCertificate(host: String, port: Int, timeoutMs: Int = DEFAULT_PROBE_TIMEOUT_MS): ServerCertificateInfo {
         val trustManager = ProbingTrustManager()
         val sslContext = buildSslContext(trustManager)
         val rawSocket = openRawSocket(host, port, timeoutMs)
@@ -81,14 +75,13 @@ class TofuTlsSocketConnector(
         port: Int,
         approvedSha256Pin: String?,
         timeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
-    ): SSLSocket =
-        connectPinnedTlsSocket(
-            host = host,
-            port = port,
-            approvedSha256Pin = approvedSha256Pin,
-            timeoutMs = timeoutMs,
-            onSocketCreated = {},
-        )
+    ): SSLSocket = connectPinnedTlsSocket(
+        host = host,
+        port = port,
+        approvedSha256Pin = approvedSha256Pin,
+        timeoutMs = timeoutMs,
+        onSocketCreated = {},
+    )
 
     internal fun connectPinnedTlsSocket(
         host: String,
@@ -112,11 +105,8 @@ class TofuTlsSocketConnector(
     /**
      * Opens a raw TCP [Socket] using [SocketFactoryProvider] with connect and read timeouts applied.
      */
-    fun openRawSocket(
-        host: String,
-        port: Int,
-        timeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
-    ): Socket = openRawSocket(host, port, timeoutMs, onSocketCreated = {})
+    fun openRawSocket(host: String, port: Int, timeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS): Socket =
+        openRawSocket(host, port, timeoutMs, onSocketCreated = {})
 
     internal fun openRawSocket(
         host: String,
@@ -160,15 +150,14 @@ class TofuTlsSocketConnector(
         port: Int,
         approvedSha256Pin: String?,
         timeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
-    ): SSLSocket =
-        wrapPinnedTlsSocket(
-            rawSocket = rawSocket,
-            host = host,
-            port = port,
-            approvedSha256Pin = approvedSha256Pin,
-            timeoutMs = timeoutMs,
-            onSocketCreated = {},
-        )
+    ): SSLSocket = wrapPinnedTlsSocket(
+        rawSocket = rawSocket,
+        host = host,
+        port = port,
+        approvedSha256Pin = approvedSha256Pin,
+        timeoutMs = timeoutMs,
+        onSocketCreated = {},
+    )
 
     internal fun wrapPinnedTlsSocket(
         rawSocket: Socket,
@@ -235,10 +224,7 @@ class TofuTlsSocketConnector(
         }
     }
 
-    private fun verifyPostHandshakeLeafPin(
-        sslSocket: SSLSocket,
-        parsedPin: ParsedPin?,
-    ) {
+    private fun verifyPostHandshakeLeafPin(sslSocket: SSLSocket, parsedPin: ParsedPin?) {
         val leaf =
             extractPeerLeafCertificate(sslSocket)
                 ?: throw BambuLanException.ProtocolError(
@@ -257,12 +243,7 @@ class TofuTlsSocketConnector(
         }
     }
 
-    private fun mapHandshakeRejection(
-        rejection: HandshakeRejection?,
-        host: String,
-        port: Int,
-        cause: IOException,
-    ): BambuLanException =
+    private fun mapHandshakeRejection(rejection: HandshakeRejection?, host: String, port: Int, cause: IOException): BambuLanException =
         when (rejection) {
             is HandshakeRejection.TofuRequired ->
                 BambuLanException.TofuApprovalRequired(
@@ -282,13 +263,7 @@ class TofuTlsSocketConnector(
                 )
         }
 
-    private fun wrapAndConfigureProtocols(
-        sslContext: SSLContext,
-        rawSocket: Socket,
-        host: String,
-        port: Int,
-        timeoutMs: Int,
-    ): SSLSocket {
+    private fun wrapAndConfigureProtocols(sslContext: SSLContext, rawSocket: Socket, host: String, port: Int, timeoutMs: Int): SSLSocket {
         rawSocket.soTimeout = timeoutMs
         val sslSocket = sslContext.socketFactory.createSocket(rawSocket, host, port, true) as SSLSocket
         sslSocket.soTimeout = timeoutMs
@@ -320,15 +295,14 @@ class TofuTlsSocketConnector(
         }
     }
 
-    private fun extractPeerLeafCertificate(sslSocket: SSLSocket): X509Certificate? =
-        try {
-            sslSocket.session.peerCertificates.firstOrNull() as? X509Certificate
-        } catch (unverified: SSLException) {
-            throw BambuLanException.ProtocolError(
-                "Unable to read verified peer X.509 certificate from TLS session.",
-                unverified,
-            )
-        }
+    private fun extractPeerLeafCertificate(sslSocket: SSLSocket): X509Certificate? = try {
+        sslSocket.session.peerCertificates.firstOrNull() as? X509Certificate
+    } catch (unverified: SSLException) {
+        throw BambuLanException.ProtocolError(
+            "Unable to read verified peer X.509 certificate from TLS session.",
+            unverified,
+        )
+    }
 
     private fun parseOptionalExpectedPin(approvedSha256Pin: String?): ParsedPin? {
         if (approvedSha256Pin.isNullOrBlank()) {
@@ -341,20 +315,12 @@ class TofuTlsSocketConnector(
         )
     }
 
-    private class ParsedPin(
-        val bytes: ByteArray,
-        val canonicalFingerprint: String,
-    )
+    private class ParsedPin(val bytes: ByteArray, val canonicalFingerprint: String)
 
     private sealed class HandshakeRejection {
-        data class TofuRequired(
-            val certificate: ServerCertificateInfo,
-        ) : HandshakeRejection()
+        data class TofuRequired(val certificate: ServerCertificateInfo) : HandshakeRejection()
 
-        data class PinMismatch(
-            val expectedPin: String,
-            val actualCertificate: ServerCertificateInfo,
-        ) : HandshakeRejection()
+        data class PinMismatch(val expectedPin: String, val actualCertificate: ServerCertificateInfo) : HandshakeRejection()
     }
 
     private class ProbingTrustManager : X509TrustManager {
@@ -362,15 +328,10 @@ class TofuTlsSocketConnector(
         var capturedCertificate: X509Certificate? = null
             private set
 
-        override fun checkClientTrusted(
-            chain: Array<out X509Certificate>?,
-            authType: String?,
-        ): Unit = throw CertificateException("Client certificate authentication is not used.")
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?): Unit =
+            throw CertificateException("Client certificate authentication is not used.")
 
-        override fun checkServerTrusted(
-            chain: Array<out X509Certificate>?,
-            authType: String?,
-        ) {
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             if (chain.isNullOrEmpty()) {
                 throw CertificateException("Server presented an empty X.509 certificate chain.")
             }
@@ -380,22 +341,15 @@ class TofuTlsSocketConnector(
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
-    private class PinnedX509TrustManager(
-        private val expectedPin: ParsedPin?,
-    ) : X509TrustManager {
+    private class PinnedX509TrustManager(private val expectedPin: ParsedPin?) : X509TrustManager {
         @Volatile
         var rejection: HandshakeRejection? = null
             private set
 
-        override fun checkClientTrusted(
-            chain: Array<out X509Certificate>?,
-            authType: String?,
-        ): Unit = throw CertificateException("Client certificate authentication is not used.")
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?): Unit =
+            throw CertificateException("Client certificate authentication is not used.")
 
-        override fun checkServerTrusted(
-            chain: Array<out X509Certificate>?,
-            authType: String?,
-        ) {
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
             if (chain.isNullOrEmpty()) {
                 throw CertificateException("Server presented an empty X.509 certificate chain.")
             }
@@ -439,17 +393,13 @@ class TofuTlsSocketConnector(
             return toCertificateInfo(certificate, digest)
         }
 
-        private fun toCertificateInfo(
-            certificate: X509Certificate,
-            sha256Digest: ByteArray,
-        ): ServerCertificateInfo =
-            ServerCertificateInfo(
-                sha256Fingerprint = ServerCertificateInfo.formatSha256Fingerprint(sha256Digest),
-                subjectDn = certificate.subjectX500Principal.name,
-                issuerDn = certificate.issuerX500Principal.name,
-                notBeforeEpochMs = certificate.notBefore.time,
-                notAfterEpochMs = certificate.notAfter.time,
-            )
+        private fun toCertificateInfo(certificate: X509Certificate, sha256Digest: ByteArray): ServerCertificateInfo = ServerCertificateInfo(
+            sha256Fingerprint = ServerCertificateInfo.formatSha256Fingerprint(sha256Digest),
+            subjectDn = certificate.subjectX500Principal.name,
+            issuerDn = certificate.issuerX500Principal.name,
+            notBeforeEpochMs = certificate.notBefore.time,
+            notAfterEpochMs = certificate.notAfter.time,
+        )
 
         private fun computeSha256(certificate: X509Certificate): ByteArray {
             try {
@@ -470,10 +420,7 @@ class TofuTlsSocketConnector(
             }
         }
 
-        internal fun closeQuietly(
-            closeable: Closeable?,
-            priorError: Throwable? = null,
-        ): IOException? {
+        internal fun closeQuietly(closeable: Closeable?, priorError: Throwable? = null): IOException? {
             if (closeable == null) {
                 return null
             }

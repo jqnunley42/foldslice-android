@@ -4,9 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlin.math.sqrt
 
 @Serializable
-enum class MoveType(
-    val displayName: String,
-) {
+enum class MoveType(val displayName: String) {
     OUTER_WALL("Outer Wall"),
     INNER_WALL("Inner Wall"),
     TOP_BOTTOM_SKIN("Top / Bottom Skin"),
@@ -44,12 +42,7 @@ data class ToolpathSegment(
 }
 
 @Serializable
-data class SlicedLayer(
-    val index: Int,
-    val zHeightMm: Double,
-    val layerHeightMm: Double,
-    val segments: List<ToolpathSegment>,
-)
+data class SlicedLayer(val index: Int, val zHeightMm: Double, val layerHeightMm: Double, val segments: List<ToolpathSegment>)
 
 @Serializable
 data class FilamentSlotUsage(
@@ -92,10 +85,7 @@ object SlicerLimits {
     const val MAX_COORDINATE_ABS_MM: Double = 10_000.0
 }
 
-sealed class SlicerException(
-    message: String,
-    cause: Throwable? = null,
-) : RuntimeException(message, cause) {
+sealed class SlicerException(message: String, cause: Throwable? = null) : RuntimeException(message, cause) {
     class FileTooLarge(
         val actualBytes: Long,
         val maxBytes: Long = SlicerLimits.MAX_INPUT_BYTES,
@@ -126,15 +116,9 @@ sealed class SlicerException(
         message: String = "Mesh triangle count ($triangleCount) exceeds maximum supported limit of $maxTriangles.",
     ) : SlicerException(message)
 
-    class InvalidGeometry(
-        message: String,
-        cause: Throwable? = null,
-    ) : SlicerException(message, cause)
+    class InvalidGeometry(message: String, cause: Throwable? = null) : SlicerException(message, cause)
 
-    class MalformedFormat(
-        message: String,
-        cause: Throwable? = null,
-    ) : SlicerException(message, cause)
+    class MalformedFormat(message: String, cause: Throwable? = null) : SlicerException(message, cause)
 
     class OutOfPrintableBounds(
         val objectName: String,
@@ -143,7 +127,5 @@ sealed class SlicerException(
         message: String = "Object '$objectName' exceeds the active printer printable build volume.",
     ) : SlicerException(message)
 
-    class Cancelled(
-        message: String = "Slicing operation was cancelled.",
-    ) : SlicerException(message)
+    class Cancelled(message: String = "Slicing operation was cancelled.") : SlicerException(message)
 }

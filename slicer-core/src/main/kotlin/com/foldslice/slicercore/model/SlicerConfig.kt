@@ -58,9 +58,7 @@ enum class StrengthPreset(
 }
 
 @Serializable
-enum class InfillPattern(
-    val displayName: String,
-) {
+enum class InfillPattern(val displayName: String) {
     GYROID("Gyroid"),
     GRID("Grid"),
     CUBIC("Cubic"),
@@ -68,18 +66,14 @@ enum class InfillPattern(
 }
 
 @Serializable
-enum class SupportMode(
-    val displayName: String,
-) {
+enum class SupportMode(val displayName: String) {
     OFF("Off"),
     NORMAL("Normal"),
     TREE("Tree"),
 }
 
 @Serializable
-enum class AdhesionType(
-    val displayName: String,
-) {
+enum class AdhesionType(val displayName: String) {
     AUTO("Auto"),
     NONE("None"),
     SKIRT("Skirt"),
@@ -87,9 +81,7 @@ enum class AdhesionType(
 }
 
 @Serializable
-enum class SeamPosition(
-    val displayName: String,
-) {
+enum class SeamPosition(val displayName: String) {
     ALIGNED("Aligned"),
     BACK("Back"),
     RANDOM("Random"),
@@ -97,17 +89,13 @@ enum class SeamPosition(
 }
 
 @Serializable
-enum class WallOrder(
-    val displayName: String,
-) {
+enum class WallOrder(val displayName: String) {
     INNER_OUTER("Inner / Outer"),
     OUTER_INNER("Outer / Inner"),
 }
 
 @Serializable
-enum class SettingKey(
-    val displayName: String,
-) {
+enum class SettingKey(val displayName: String) {
     // Quality & Line Widths
     LAYER_HEIGHT_MM("Layer Height"),
     FIRST_LAYER_HEIGHT_MM("First Layer Height"),
@@ -246,333 +234,297 @@ data class SlicerConfig(
         return activeSlot?.resolvedFilament() ?: BuiltInFilaments.DEFAULT
     }
 
-    fun modifiedKeys(baseline: SlicerConfig): Set<SettingKey> =
-        SettingKey.entries.filterTo(linkedSetOf()) { key ->
-            !valuesMatch(settingValue(key), baseline.settingValue(key))
-        }
+    fun modifiedKeys(baseline: SlicerConfig): Set<SettingKey> = SettingKey.entries.filterTo(linkedSetOf()) { key ->
+        !valuesMatch(settingValue(key), baseline.settingValue(key))
+    }
 
-    fun resetSetting(
-        key: SettingKey,
-        baseline: SlicerConfig,
-    ): SlicerConfig =
-        when (key) {
-            SettingKey.LAYER_HEIGHT_MM,
-            SettingKey.FIRST_LAYER_HEIGHT_MM,
-            SettingKey.DEFAULT_LINE_WIDTH_MM,
-            SettingKey.OUTER_WALL_LINE_WIDTH_MM,
-            SettingKey.INNER_WALL_LINE_WIDTH_MM,
-            SettingKey.TOP_SURFACE_LINE_WIDTH_MM,
-            SettingKey.SPARSE_INFILL_LINE_WIDTH_MM,
-            SettingKey.SEAM_POSITION,
-            SettingKey.ELEPHANT_FOOT_COMP_MM,
-            -> resetQualitySetting(key, baseline)
+    fun resetSetting(key: SettingKey, baseline: SlicerConfig): SlicerConfig = when (key) {
+        SettingKey.LAYER_HEIGHT_MM,
+        SettingKey.FIRST_LAYER_HEIGHT_MM,
+        SettingKey.DEFAULT_LINE_WIDTH_MM,
+        SettingKey.OUTER_WALL_LINE_WIDTH_MM,
+        SettingKey.INNER_WALL_LINE_WIDTH_MM,
+        SettingKey.TOP_SURFACE_LINE_WIDTH_MM,
+        SettingKey.SPARSE_INFILL_LINE_WIDTH_MM,
+        SettingKey.SEAM_POSITION,
+        SettingKey.ELEPHANT_FOOT_COMP_MM,
+        -> resetQualitySetting(key, baseline)
 
-            SettingKey.WALL_LOOPS,
-            SettingKey.TOP_SHELL_LAYERS,
-            SettingKey.BOTTOM_SHELL_LAYERS,
-            SettingKey.INFILL_DENSITY_PERCENT,
-            SettingKey.INFILL_PATTERN,
-            SettingKey.WALL_ORDER,
-            -> resetStrengthSetting(key, baseline)
+        SettingKey.WALL_LOOPS,
+        SettingKey.TOP_SHELL_LAYERS,
+        SettingKey.BOTTOM_SHELL_LAYERS,
+        SettingKey.INFILL_DENSITY_PERCENT,
+        SettingKey.INFILL_PATTERN,
+        SettingKey.WALL_ORDER,
+        -> resetStrengthSetting(key, baseline)
 
-            SettingKey.OUTER_WALL_SPEED_MM_PER_S,
-            SettingKey.INNER_WALL_SPEED_MM_PER_S,
-            SettingKey.SPARSE_INFILL_SPEED_MM_PER_S,
-            SettingKey.TOP_SURFACE_SPEED_MM_PER_S,
-            SettingKey.SUPPORT_SPEED_MM_PER_S,
-            SettingKey.TRAVEL_SPEED_MM_PER_S,
-            SettingKey.FIRST_LAYER_SPEED_MM_PER_S,
-            SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S,
-            SettingKey.DEFAULT_ACCELERATION_MM_PER_S2,
-            SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2,
-            -> resetSpeedSetting(key, baseline)
+        SettingKey.OUTER_WALL_SPEED_MM_PER_S,
+        SettingKey.INNER_WALL_SPEED_MM_PER_S,
+        SettingKey.SPARSE_INFILL_SPEED_MM_PER_S,
+        SettingKey.TOP_SURFACE_SPEED_MM_PER_S,
+        SettingKey.SUPPORT_SPEED_MM_PER_S,
+        SettingKey.TRAVEL_SPEED_MM_PER_S,
+        SettingKey.FIRST_LAYER_SPEED_MM_PER_S,
+        SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S,
+        SettingKey.DEFAULT_ACCELERATION_MM_PER_S2,
+        SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2,
+        -> resetSpeedSetting(key, baseline)
 
-            SettingKey.SUPPORT_MODE,
-            SettingKey.SUPPORT_BUILD_PLATE_ONLY,
-            SettingKey.OVERHANG_THRESHOLD_DEG,
-            SettingKey.SUPPORT_Z_DISTANCE_MM,
-            SettingKey.SUPPORT_XY_SEPARATION_MM,
-            SettingKey.SUPPORT_INTERFACE_LAYERS,
-            SettingKey.ADHESION_TYPE,
-            SettingKey.BRIM_WIDTH_MM,
-            SettingKey.SKIRT_LOOPS,
-            SettingKey.SKIRT_DISTANCE_MM,
-            -> resetSupportSetting(key, baseline)
+        SettingKey.SUPPORT_MODE,
+        SettingKey.SUPPORT_BUILD_PLATE_ONLY,
+        SettingKey.OVERHANG_THRESHOLD_DEG,
+        SettingKey.SUPPORT_Z_DISTANCE_MM,
+        SettingKey.SUPPORT_XY_SEPARATION_MM,
+        SettingKey.SUPPORT_INTERFACE_LAYERS,
+        SettingKey.ADHESION_TYPE,
+        SettingKey.BRIM_WIDTH_MM,
+        SettingKey.SKIRT_LOOPS,
+        SettingKey.SKIRT_DISTANCE_MM,
+        -> resetSupportSetting(key, baseline)
 
-            SettingKey.NOZZLE_TEMP_FIRST_LAYER_C,
-            SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C,
-            SettingKey.BED_TEMP_FIRST_LAYER_C,
-            SettingKey.BED_TEMP_OTHER_LAYERS_C,
-            SettingKey.CHAMBER_TEMP_C,
-            SettingKey.RETRACTION_LENGTH_MM,
-            SettingKey.RETRACTION_SPEED_MM_PER_S,
-            SettingKey.Z_HOP_MM,
-            SettingKey.FAN_MIN_PERCENT,
-            SettingKey.FAN_MAX_PERCENT,
-            SettingKey.AUX_FAN_PERCENT,
-            SettingKey.EXHAUST_FAN_PERCENT,
-            SettingKey.PRESSURE_ADVANCE_K,
-            -> resetThermalSetting(key, baseline)
+        SettingKey.NOZZLE_TEMP_FIRST_LAYER_C,
+        SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C,
+        SettingKey.BED_TEMP_FIRST_LAYER_C,
+        SettingKey.BED_TEMP_OTHER_LAYERS_C,
+        SettingKey.CHAMBER_TEMP_C,
+        SettingKey.RETRACTION_LENGTH_MM,
+        SettingKey.RETRACTION_SPEED_MM_PER_S,
+        SettingKey.Z_HOP_MM,
+        SettingKey.FAN_MIN_PERCENT,
+        SettingKey.FAN_MAX_PERCENT,
+        SettingKey.AUX_FAN_PERCENT,
+        SettingKey.EXHAUST_FAN_PERCENT,
+        SettingKey.PRESSURE_ADVANCE_K,
+        -> resetThermalSetting(key, baseline)
 
-            SettingKey.PRIME_TOWER_ENABLED,
-            SettingKey.PRIME_TOWER_WIDTH_MM,
-            SettingKey.FLUSH_VOLUME_MULTIPLIER,
-            SettingKey.CUSTOM_START_GCODE,
-            SettingKey.CUSTOM_END_GCODE,
-            -> resetMultiMaterialSetting(key, baseline)
-        }
+        SettingKey.PRIME_TOWER_ENABLED,
+        SettingKey.PRIME_TOWER_WIDTH_MM,
+        SettingKey.FLUSH_VOLUME_MULTIPLIER,
+        SettingKey.CUSTOM_START_GCODE,
+        SettingKey.CUSTOM_END_GCODE,
+        -> resetMultiMaterialSetting(key, baseline)
+    }
 
-    private fun settingValue(key: SettingKey): Any =
-        when (key) {
-            SettingKey.LAYER_HEIGHT_MM,
-            SettingKey.FIRST_LAYER_HEIGHT_MM,
-            SettingKey.DEFAULT_LINE_WIDTH_MM,
-            SettingKey.OUTER_WALL_LINE_WIDTH_MM,
-            SettingKey.INNER_WALL_LINE_WIDTH_MM,
-            SettingKey.TOP_SURFACE_LINE_WIDTH_MM,
-            SettingKey.SPARSE_INFILL_LINE_WIDTH_MM,
-            SettingKey.SEAM_POSITION,
-            SettingKey.ELEPHANT_FOOT_COMP_MM,
-            -> qualitySettingValue(key)
+    private fun settingValue(key: SettingKey): Any = when (key) {
+        SettingKey.LAYER_HEIGHT_MM,
+        SettingKey.FIRST_LAYER_HEIGHT_MM,
+        SettingKey.DEFAULT_LINE_WIDTH_MM,
+        SettingKey.OUTER_WALL_LINE_WIDTH_MM,
+        SettingKey.INNER_WALL_LINE_WIDTH_MM,
+        SettingKey.TOP_SURFACE_LINE_WIDTH_MM,
+        SettingKey.SPARSE_INFILL_LINE_WIDTH_MM,
+        SettingKey.SEAM_POSITION,
+        SettingKey.ELEPHANT_FOOT_COMP_MM,
+        -> qualitySettingValue(key)
 
-            SettingKey.WALL_LOOPS,
-            SettingKey.TOP_SHELL_LAYERS,
-            SettingKey.BOTTOM_SHELL_LAYERS,
-            SettingKey.INFILL_DENSITY_PERCENT,
-            SettingKey.INFILL_PATTERN,
-            SettingKey.WALL_ORDER,
-            -> strengthSettingValue(key)
+        SettingKey.WALL_LOOPS,
+        SettingKey.TOP_SHELL_LAYERS,
+        SettingKey.BOTTOM_SHELL_LAYERS,
+        SettingKey.INFILL_DENSITY_PERCENT,
+        SettingKey.INFILL_PATTERN,
+        SettingKey.WALL_ORDER,
+        -> strengthSettingValue(key)
 
-            SettingKey.OUTER_WALL_SPEED_MM_PER_S,
-            SettingKey.INNER_WALL_SPEED_MM_PER_S,
-            SettingKey.SPARSE_INFILL_SPEED_MM_PER_S,
-            SettingKey.TOP_SURFACE_SPEED_MM_PER_S,
-            SettingKey.SUPPORT_SPEED_MM_PER_S,
-            SettingKey.TRAVEL_SPEED_MM_PER_S,
-            SettingKey.FIRST_LAYER_SPEED_MM_PER_S,
-            SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S,
-            SettingKey.DEFAULT_ACCELERATION_MM_PER_S2,
-            SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2,
-            -> speedSettingValue(key)
+        SettingKey.OUTER_WALL_SPEED_MM_PER_S,
+        SettingKey.INNER_WALL_SPEED_MM_PER_S,
+        SettingKey.SPARSE_INFILL_SPEED_MM_PER_S,
+        SettingKey.TOP_SURFACE_SPEED_MM_PER_S,
+        SettingKey.SUPPORT_SPEED_MM_PER_S,
+        SettingKey.TRAVEL_SPEED_MM_PER_S,
+        SettingKey.FIRST_LAYER_SPEED_MM_PER_S,
+        SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S,
+        SettingKey.DEFAULT_ACCELERATION_MM_PER_S2,
+        SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2,
+        -> speedSettingValue(key)
 
-            SettingKey.SUPPORT_MODE,
-            SettingKey.SUPPORT_BUILD_PLATE_ONLY,
-            SettingKey.OVERHANG_THRESHOLD_DEG,
-            SettingKey.SUPPORT_Z_DISTANCE_MM,
-            SettingKey.SUPPORT_XY_SEPARATION_MM,
-            SettingKey.SUPPORT_INTERFACE_LAYERS,
-            SettingKey.ADHESION_TYPE,
-            SettingKey.BRIM_WIDTH_MM,
-            SettingKey.SKIRT_LOOPS,
-            SettingKey.SKIRT_DISTANCE_MM,
-            -> supportSettingValue(key)
+        SettingKey.SUPPORT_MODE,
+        SettingKey.SUPPORT_BUILD_PLATE_ONLY,
+        SettingKey.OVERHANG_THRESHOLD_DEG,
+        SettingKey.SUPPORT_Z_DISTANCE_MM,
+        SettingKey.SUPPORT_XY_SEPARATION_MM,
+        SettingKey.SUPPORT_INTERFACE_LAYERS,
+        SettingKey.ADHESION_TYPE,
+        SettingKey.BRIM_WIDTH_MM,
+        SettingKey.SKIRT_LOOPS,
+        SettingKey.SKIRT_DISTANCE_MM,
+        -> supportSettingValue(key)
 
-            SettingKey.NOZZLE_TEMP_FIRST_LAYER_C,
-            SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C,
-            SettingKey.BED_TEMP_FIRST_LAYER_C,
-            SettingKey.BED_TEMP_OTHER_LAYERS_C,
-            SettingKey.CHAMBER_TEMP_C,
-            SettingKey.RETRACTION_LENGTH_MM,
-            SettingKey.RETRACTION_SPEED_MM_PER_S,
-            SettingKey.Z_HOP_MM,
-            SettingKey.FAN_MIN_PERCENT,
-            SettingKey.FAN_MAX_PERCENT,
-            SettingKey.AUX_FAN_PERCENT,
-            SettingKey.EXHAUST_FAN_PERCENT,
-            SettingKey.PRESSURE_ADVANCE_K,
-            -> thermalSettingValue(key)
+        SettingKey.NOZZLE_TEMP_FIRST_LAYER_C,
+        SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C,
+        SettingKey.BED_TEMP_FIRST_LAYER_C,
+        SettingKey.BED_TEMP_OTHER_LAYERS_C,
+        SettingKey.CHAMBER_TEMP_C,
+        SettingKey.RETRACTION_LENGTH_MM,
+        SettingKey.RETRACTION_SPEED_MM_PER_S,
+        SettingKey.Z_HOP_MM,
+        SettingKey.FAN_MIN_PERCENT,
+        SettingKey.FAN_MAX_PERCENT,
+        SettingKey.AUX_FAN_PERCENT,
+        SettingKey.EXHAUST_FAN_PERCENT,
+        SettingKey.PRESSURE_ADVANCE_K,
+        -> thermalSettingValue(key)
 
-            SettingKey.PRIME_TOWER_ENABLED,
-            SettingKey.PRIME_TOWER_WIDTH_MM,
-            SettingKey.FLUSH_VOLUME_MULTIPLIER,
-            SettingKey.CUSTOM_START_GCODE,
-            SettingKey.CUSTOM_END_GCODE,
-            -> multiMaterialSettingValue(key)
-        }
+        SettingKey.PRIME_TOWER_ENABLED,
+        SettingKey.PRIME_TOWER_WIDTH_MM,
+        SettingKey.FLUSH_VOLUME_MULTIPLIER,
+        SettingKey.CUSTOM_START_GCODE,
+        SettingKey.CUSTOM_END_GCODE,
+        -> multiMaterialSettingValue(key)
+    }
 
-    private fun qualitySettingValue(key: SettingKey): Any =
-        when (key) {
-            SettingKey.LAYER_HEIGHT_MM -> layerHeightMm
-            SettingKey.FIRST_LAYER_HEIGHT_MM -> firstLayerHeightMm
-            SettingKey.DEFAULT_LINE_WIDTH_MM -> defaultLineWidthMm
-            SettingKey.OUTER_WALL_LINE_WIDTH_MM -> outerWallLineWidthMm
-            SettingKey.INNER_WALL_LINE_WIDTH_MM -> innerWallLineWidthMm
-            SettingKey.TOP_SURFACE_LINE_WIDTH_MM -> topSurfaceLineWidthMm
-            SettingKey.SPARSE_INFILL_LINE_WIDTH_MM -> sparseInfillLineWidthMm
-            SettingKey.SEAM_POSITION -> seamPosition
-            SettingKey.ELEPHANT_FOOT_COMP_MM -> elephantFootCompMm
-            else -> error("Unexpected quality key: $key")
-        }
+    private fun qualitySettingValue(key: SettingKey): Any = when (key) {
+        SettingKey.LAYER_HEIGHT_MM -> layerHeightMm
+        SettingKey.FIRST_LAYER_HEIGHT_MM -> firstLayerHeightMm
+        SettingKey.DEFAULT_LINE_WIDTH_MM -> defaultLineWidthMm
+        SettingKey.OUTER_WALL_LINE_WIDTH_MM -> outerWallLineWidthMm
+        SettingKey.INNER_WALL_LINE_WIDTH_MM -> innerWallLineWidthMm
+        SettingKey.TOP_SURFACE_LINE_WIDTH_MM -> topSurfaceLineWidthMm
+        SettingKey.SPARSE_INFILL_LINE_WIDTH_MM -> sparseInfillLineWidthMm
+        SettingKey.SEAM_POSITION -> seamPosition
+        SettingKey.ELEPHANT_FOOT_COMP_MM -> elephantFootCompMm
+        else -> error("Unexpected quality key: $key")
+    }
 
-    private fun strengthSettingValue(key: SettingKey): Any =
-        when (key) {
-            SettingKey.WALL_LOOPS -> wallLoops
-            SettingKey.TOP_SHELL_LAYERS -> topShellLayers
-            SettingKey.BOTTOM_SHELL_LAYERS -> bottomShellLayers
-            SettingKey.INFILL_DENSITY_PERCENT -> infillDensityPercent
-            SettingKey.INFILL_PATTERN -> infillPattern
-            SettingKey.WALL_ORDER -> wallOrder
-            else -> error("Unexpected strength key: $key")
-        }
+    private fun strengthSettingValue(key: SettingKey): Any = when (key) {
+        SettingKey.WALL_LOOPS -> wallLoops
+        SettingKey.TOP_SHELL_LAYERS -> topShellLayers
+        SettingKey.BOTTOM_SHELL_LAYERS -> bottomShellLayers
+        SettingKey.INFILL_DENSITY_PERCENT -> infillDensityPercent
+        SettingKey.INFILL_PATTERN -> infillPattern
+        SettingKey.WALL_ORDER -> wallOrder
+        else -> error("Unexpected strength key: $key")
+    }
 
-    private fun speedSettingValue(key: SettingKey): Any =
-        when (key) {
-            SettingKey.OUTER_WALL_SPEED_MM_PER_S -> outerWallSpeedMmPerS
-            SettingKey.INNER_WALL_SPEED_MM_PER_S -> innerWallSpeedMmPerS
-            SettingKey.SPARSE_INFILL_SPEED_MM_PER_S -> sparseInfillSpeedMmPerS
-            SettingKey.TOP_SURFACE_SPEED_MM_PER_S -> topSurfaceSpeedMmPerS
-            SettingKey.SUPPORT_SPEED_MM_PER_S -> supportSpeedMmPerS
-            SettingKey.TRAVEL_SPEED_MM_PER_S -> travelSpeedMmPerS
-            SettingKey.FIRST_LAYER_SPEED_MM_PER_S -> firstLayerSpeedMmPerS
-            SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S -> maxVolumetricFlowMm3PerS
-            SettingKey.DEFAULT_ACCELERATION_MM_PER_S2 -> defaultAccelerationMmPerS2
-            SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2 -> outerWallAccelerationMmPerS2
-            else -> error("Unexpected speed key: $key")
-        }
+    private fun speedSettingValue(key: SettingKey): Any = when (key) {
+        SettingKey.OUTER_WALL_SPEED_MM_PER_S -> outerWallSpeedMmPerS
+        SettingKey.INNER_WALL_SPEED_MM_PER_S -> innerWallSpeedMmPerS
+        SettingKey.SPARSE_INFILL_SPEED_MM_PER_S -> sparseInfillSpeedMmPerS
+        SettingKey.TOP_SURFACE_SPEED_MM_PER_S -> topSurfaceSpeedMmPerS
+        SettingKey.SUPPORT_SPEED_MM_PER_S -> supportSpeedMmPerS
+        SettingKey.TRAVEL_SPEED_MM_PER_S -> travelSpeedMmPerS
+        SettingKey.FIRST_LAYER_SPEED_MM_PER_S -> firstLayerSpeedMmPerS
+        SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S -> maxVolumetricFlowMm3PerS
+        SettingKey.DEFAULT_ACCELERATION_MM_PER_S2 -> defaultAccelerationMmPerS2
+        SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2 -> outerWallAccelerationMmPerS2
+        else -> error("Unexpected speed key: $key")
+    }
 
-    private fun supportSettingValue(key: SettingKey): Any =
-        when (key) {
-            SettingKey.SUPPORT_MODE -> supportMode
-            SettingKey.SUPPORT_BUILD_PLATE_ONLY -> supportBuildPlateOnly
-            SettingKey.OVERHANG_THRESHOLD_DEG -> overhangThresholdDeg
-            SettingKey.SUPPORT_Z_DISTANCE_MM -> supportZDistanceMm
-            SettingKey.SUPPORT_XY_SEPARATION_MM -> supportXySeparationMm
-            SettingKey.SUPPORT_INTERFACE_LAYERS -> supportInterfaceLayers
-            SettingKey.ADHESION_TYPE -> adhesionType
-            SettingKey.BRIM_WIDTH_MM -> brimWidthMm
-            SettingKey.SKIRT_LOOPS -> skirtLoops
-            SettingKey.SKIRT_DISTANCE_MM -> skirtDistanceMm
-            else -> error("Unexpected support key: $key")
-        }
+    private fun supportSettingValue(key: SettingKey): Any = when (key) {
+        SettingKey.SUPPORT_MODE -> supportMode
+        SettingKey.SUPPORT_BUILD_PLATE_ONLY -> supportBuildPlateOnly
+        SettingKey.OVERHANG_THRESHOLD_DEG -> overhangThresholdDeg
+        SettingKey.SUPPORT_Z_DISTANCE_MM -> supportZDistanceMm
+        SettingKey.SUPPORT_XY_SEPARATION_MM -> supportXySeparationMm
+        SettingKey.SUPPORT_INTERFACE_LAYERS -> supportInterfaceLayers
+        SettingKey.ADHESION_TYPE -> adhesionType
+        SettingKey.BRIM_WIDTH_MM -> brimWidthMm
+        SettingKey.SKIRT_LOOPS -> skirtLoops
+        SettingKey.SKIRT_DISTANCE_MM -> skirtDistanceMm
+        else -> error("Unexpected support key: $key")
+    }
 
-    private fun thermalSettingValue(key: SettingKey): Any =
-        when (key) {
-            SettingKey.NOZZLE_TEMP_FIRST_LAYER_C -> nozzleTempFirstLayerC
-            SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C -> nozzleTempOtherLayersC
-            SettingKey.BED_TEMP_FIRST_LAYER_C -> bedTempFirstLayerC
-            SettingKey.BED_TEMP_OTHER_LAYERS_C -> bedTempOtherLayersC
-            SettingKey.CHAMBER_TEMP_C -> chamberTempC
-            SettingKey.RETRACTION_LENGTH_MM -> retractionLengthMm
-            SettingKey.RETRACTION_SPEED_MM_PER_S -> retractionSpeedMmPerS
-            SettingKey.Z_HOP_MM -> zHopMm
-            SettingKey.FAN_MIN_PERCENT -> fanMinPercent
-            SettingKey.FAN_MAX_PERCENT -> fanMaxPercent
-            SettingKey.AUX_FAN_PERCENT -> auxFanPercent
-            SettingKey.EXHAUST_FAN_PERCENT -> exhaustFanPercent
-            SettingKey.PRESSURE_ADVANCE_K -> pressureAdvanceK
-            else -> error("Unexpected thermal key: $key")
-        }
+    private fun thermalSettingValue(key: SettingKey): Any = when (key) {
+        SettingKey.NOZZLE_TEMP_FIRST_LAYER_C -> nozzleTempFirstLayerC
+        SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C -> nozzleTempOtherLayersC
+        SettingKey.BED_TEMP_FIRST_LAYER_C -> bedTempFirstLayerC
+        SettingKey.BED_TEMP_OTHER_LAYERS_C -> bedTempOtherLayersC
+        SettingKey.CHAMBER_TEMP_C -> chamberTempC
+        SettingKey.RETRACTION_LENGTH_MM -> retractionLengthMm
+        SettingKey.RETRACTION_SPEED_MM_PER_S -> retractionSpeedMmPerS
+        SettingKey.Z_HOP_MM -> zHopMm
+        SettingKey.FAN_MIN_PERCENT -> fanMinPercent
+        SettingKey.FAN_MAX_PERCENT -> fanMaxPercent
+        SettingKey.AUX_FAN_PERCENT -> auxFanPercent
+        SettingKey.EXHAUST_FAN_PERCENT -> exhaustFanPercent
+        SettingKey.PRESSURE_ADVANCE_K -> pressureAdvanceK
+        else -> error("Unexpected thermal key: $key")
+    }
 
-    private fun multiMaterialSettingValue(key: SettingKey): Any =
-        when (key) {
-            SettingKey.PRIME_TOWER_ENABLED -> primeTowerEnabled
-            SettingKey.PRIME_TOWER_WIDTH_MM -> primeTowerWidthMm
-            SettingKey.FLUSH_VOLUME_MULTIPLIER -> flushVolumeMultiplier
-            SettingKey.CUSTOM_START_GCODE -> customStartGcode
-            SettingKey.CUSTOM_END_GCODE -> customEndGcode
-            else -> error("Unexpected multi-material key: $key")
-        }
+    private fun multiMaterialSettingValue(key: SettingKey): Any = when (key) {
+        SettingKey.PRIME_TOWER_ENABLED -> primeTowerEnabled
+        SettingKey.PRIME_TOWER_WIDTH_MM -> primeTowerWidthMm
+        SettingKey.FLUSH_VOLUME_MULTIPLIER -> flushVolumeMultiplier
+        SettingKey.CUSTOM_START_GCODE -> customStartGcode
+        SettingKey.CUSTOM_END_GCODE -> customEndGcode
+        else -> error("Unexpected multi-material key: $key")
+    }
 
-    private fun resetQualitySetting(
-        key: SettingKey,
-        baseline: SlicerConfig,
-    ): SlicerConfig =
-        when (key) {
-            SettingKey.LAYER_HEIGHT_MM -> copy(layerHeightMm = baseline.layerHeightMm)
-            SettingKey.FIRST_LAYER_HEIGHT_MM -> copy(firstLayerHeightMm = baseline.firstLayerHeightMm)
-            SettingKey.DEFAULT_LINE_WIDTH_MM -> copy(defaultLineWidthMm = baseline.defaultLineWidthMm)
-            SettingKey.OUTER_WALL_LINE_WIDTH_MM -> copy(outerWallLineWidthMm = baseline.outerWallLineWidthMm)
-            SettingKey.INNER_WALL_LINE_WIDTH_MM -> copy(innerWallLineWidthMm = baseline.innerWallLineWidthMm)
-            SettingKey.TOP_SURFACE_LINE_WIDTH_MM -> copy(topSurfaceLineWidthMm = baseline.topSurfaceLineWidthMm)
-            SettingKey.SPARSE_INFILL_LINE_WIDTH_MM -> copy(sparseInfillLineWidthMm = baseline.sparseInfillLineWidthMm)
-            SettingKey.SEAM_POSITION -> copy(seamPosition = baseline.seamPosition)
-            SettingKey.ELEPHANT_FOOT_COMP_MM -> copy(elephantFootCompMm = baseline.elephantFootCompMm)
-            else -> this
-        }
+    private fun resetQualitySetting(key: SettingKey, baseline: SlicerConfig): SlicerConfig = when (key) {
+        SettingKey.LAYER_HEIGHT_MM -> copy(layerHeightMm = baseline.layerHeightMm)
+        SettingKey.FIRST_LAYER_HEIGHT_MM -> copy(firstLayerHeightMm = baseline.firstLayerHeightMm)
+        SettingKey.DEFAULT_LINE_WIDTH_MM -> copy(defaultLineWidthMm = baseline.defaultLineWidthMm)
+        SettingKey.OUTER_WALL_LINE_WIDTH_MM -> copy(outerWallLineWidthMm = baseline.outerWallLineWidthMm)
+        SettingKey.INNER_WALL_LINE_WIDTH_MM -> copy(innerWallLineWidthMm = baseline.innerWallLineWidthMm)
+        SettingKey.TOP_SURFACE_LINE_WIDTH_MM -> copy(topSurfaceLineWidthMm = baseline.topSurfaceLineWidthMm)
+        SettingKey.SPARSE_INFILL_LINE_WIDTH_MM -> copy(sparseInfillLineWidthMm = baseline.sparseInfillLineWidthMm)
+        SettingKey.SEAM_POSITION -> copy(seamPosition = baseline.seamPosition)
+        SettingKey.ELEPHANT_FOOT_COMP_MM -> copy(elephantFootCompMm = baseline.elephantFootCompMm)
+        else -> this
+    }
 
-    private fun resetStrengthSetting(
-        key: SettingKey,
-        baseline: SlicerConfig,
-    ): SlicerConfig =
-        when (key) {
-            SettingKey.WALL_LOOPS -> copy(wallLoops = baseline.wallLoops)
-            SettingKey.TOP_SHELL_LAYERS -> copy(topShellLayers = baseline.topShellLayers)
-            SettingKey.BOTTOM_SHELL_LAYERS -> copy(bottomShellLayers = baseline.bottomShellLayers)
-            SettingKey.INFILL_DENSITY_PERCENT -> copy(infillDensityPercent = baseline.infillDensityPercent)
-            SettingKey.INFILL_PATTERN -> copy(infillPattern = baseline.infillPattern)
-            SettingKey.WALL_ORDER -> copy(wallOrder = baseline.wallOrder)
-            else -> this
-        }
+    private fun resetStrengthSetting(key: SettingKey, baseline: SlicerConfig): SlicerConfig = when (key) {
+        SettingKey.WALL_LOOPS -> copy(wallLoops = baseline.wallLoops)
+        SettingKey.TOP_SHELL_LAYERS -> copy(topShellLayers = baseline.topShellLayers)
+        SettingKey.BOTTOM_SHELL_LAYERS -> copy(bottomShellLayers = baseline.bottomShellLayers)
+        SettingKey.INFILL_DENSITY_PERCENT -> copy(infillDensityPercent = baseline.infillDensityPercent)
+        SettingKey.INFILL_PATTERN -> copy(infillPattern = baseline.infillPattern)
+        SettingKey.WALL_ORDER -> copy(wallOrder = baseline.wallOrder)
+        else -> this
+    }
 
-    private fun resetSpeedSetting(
-        key: SettingKey,
-        baseline: SlicerConfig,
-    ): SlicerConfig =
-        when (key) {
-            SettingKey.OUTER_WALL_SPEED_MM_PER_S -> copy(outerWallSpeedMmPerS = baseline.outerWallSpeedMmPerS)
-            SettingKey.INNER_WALL_SPEED_MM_PER_S -> copy(innerWallSpeedMmPerS = baseline.innerWallSpeedMmPerS)
-            SettingKey.SPARSE_INFILL_SPEED_MM_PER_S -> copy(sparseInfillSpeedMmPerS = baseline.sparseInfillSpeedMmPerS)
-            SettingKey.TOP_SURFACE_SPEED_MM_PER_S -> copy(topSurfaceSpeedMmPerS = baseline.topSurfaceSpeedMmPerS)
-            SettingKey.SUPPORT_SPEED_MM_PER_S -> copy(supportSpeedMmPerS = baseline.supportSpeedMmPerS)
-            SettingKey.TRAVEL_SPEED_MM_PER_S -> copy(travelSpeedMmPerS = baseline.travelSpeedMmPerS)
-            SettingKey.FIRST_LAYER_SPEED_MM_PER_S -> copy(firstLayerSpeedMmPerS = baseline.firstLayerSpeedMmPerS)
-            SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S -> copy(maxVolumetricFlowMm3PerS = baseline.maxVolumetricFlowMm3PerS)
-            SettingKey.DEFAULT_ACCELERATION_MM_PER_S2 -> copy(defaultAccelerationMmPerS2 = baseline.defaultAccelerationMmPerS2)
-            SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2 -> copy(outerWallAccelerationMmPerS2 = baseline.outerWallAccelerationMmPerS2)
-            else -> this
-        }
+    private fun resetSpeedSetting(key: SettingKey, baseline: SlicerConfig): SlicerConfig = when (key) {
+        SettingKey.OUTER_WALL_SPEED_MM_PER_S -> copy(outerWallSpeedMmPerS = baseline.outerWallSpeedMmPerS)
+        SettingKey.INNER_WALL_SPEED_MM_PER_S -> copy(innerWallSpeedMmPerS = baseline.innerWallSpeedMmPerS)
+        SettingKey.SPARSE_INFILL_SPEED_MM_PER_S -> copy(sparseInfillSpeedMmPerS = baseline.sparseInfillSpeedMmPerS)
+        SettingKey.TOP_SURFACE_SPEED_MM_PER_S -> copy(topSurfaceSpeedMmPerS = baseline.topSurfaceSpeedMmPerS)
+        SettingKey.SUPPORT_SPEED_MM_PER_S -> copy(supportSpeedMmPerS = baseline.supportSpeedMmPerS)
+        SettingKey.TRAVEL_SPEED_MM_PER_S -> copy(travelSpeedMmPerS = baseline.travelSpeedMmPerS)
+        SettingKey.FIRST_LAYER_SPEED_MM_PER_S -> copy(firstLayerSpeedMmPerS = baseline.firstLayerSpeedMmPerS)
+        SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S -> copy(maxVolumetricFlowMm3PerS = baseline.maxVolumetricFlowMm3PerS)
+        SettingKey.DEFAULT_ACCELERATION_MM_PER_S2 -> copy(defaultAccelerationMmPerS2 = baseline.defaultAccelerationMmPerS2)
+        SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2 -> copy(outerWallAccelerationMmPerS2 = baseline.outerWallAccelerationMmPerS2)
+        else -> this
+    }
 
-    private fun resetSupportSetting(
-        key: SettingKey,
-        baseline: SlicerConfig,
-    ): SlicerConfig =
-        when (key) {
-            SettingKey.SUPPORT_MODE -> copy(supportMode = baseline.supportMode)
-            SettingKey.SUPPORT_BUILD_PLATE_ONLY -> copy(supportBuildPlateOnly = baseline.supportBuildPlateOnly)
-            SettingKey.OVERHANG_THRESHOLD_DEG -> copy(overhangThresholdDeg = baseline.overhangThresholdDeg)
-            SettingKey.SUPPORT_Z_DISTANCE_MM -> copy(supportZDistanceMm = baseline.supportZDistanceMm)
-            SettingKey.SUPPORT_XY_SEPARATION_MM -> copy(supportXySeparationMm = baseline.supportXySeparationMm)
-            SettingKey.SUPPORT_INTERFACE_LAYERS -> copy(supportInterfaceLayers = baseline.supportInterfaceLayers)
-            SettingKey.ADHESION_TYPE -> copy(adhesionType = baseline.adhesionType)
-            SettingKey.BRIM_WIDTH_MM -> copy(brimWidthMm = baseline.brimWidthMm)
-            SettingKey.SKIRT_LOOPS -> copy(skirtLoops = baseline.skirtLoops)
-            SettingKey.SKIRT_DISTANCE_MM -> copy(skirtDistanceMm = baseline.skirtDistanceMm)
-            else -> this
-        }
+    private fun resetSupportSetting(key: SettingKey, baseline: SlicerConfig): SlicerConfig = when (key) {
+        SettingKey.SUPPORT_MODE -> copy(supportMode = baseline.supportMode)
+        SettingKey.SUPPORT_BUILD_PLATE_ONLY -> copy(supportBuildPlateOnly = baseline.supportBuildPlateOnly)
+        SettingKey.OVERHANG_THRESHOLD_DEG -> copy(overhangThresholdDeg = baseline.overhangThresholdDeg)
+        SettingKey.SUPPORT_Z_DISTANCE_MM -> copy(supportZDistanceMm = baseline.supportZDistanceMm)
+        SettingKey.SUPPORT_XY_SEPARATION_MM -> copy(supportXySeparationMm = baseline.supportXySeparationMm)
+        SettingKey.SUPPORT_INTERFACE_LAYERS -> copy(supportInterfaceLayers = baseline.supportInterfaceLayers)
+        SettingKey.ADHESION_TYPE -> copy(adhesionType = baseline.adhesionType)
+        SettingKey.BRIM_WIDTH_MM -> copy(brimWidthMm = baseline.brimWidthMm)
+        SettingKey.SKIRT_LOOPS -> copy(skirtLoops = baseline.skirtLoops)
+        SettingKey.SKIRT_DISTANCE_MM -> copy(skirtDistanceMm = baseline.skirtDistanceMm)
+        else -> this
+    }
 
-    private fun resetThermalSetting(
-        key: SettingKey,
-        baseline: SlicerConfig,
-    ): SlicerConfig =
-        when (key) {
-            SettingKey.NOZZLE_TEMP_FIRST_LAYER_C -> copy(nozzleTempFirstLayerC = baseline.nozzleTempFirstLayerC)
-            SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C -> copy(nozzleTempOtherLayersC = baseline.nozzleTempOtherLayersC)
-            SettingKey.BED_TEMP_FIRST_LAYER_C -> copy(bedTempFirstLayerC = baseline.bedTempFirstLayerC)
-            SettingKey.BED_TEMP_OTHER_LAYERS_C -> copy(bedTempOtherLayersC = baseline.bedTempOtherLayersC)
-            SettingKey.CHAMBER_TEMP_C -> copy(chamberTempC = baseline.chamberTempC)
-            SettingKey.RETRACTION_LENGTH_MM -> copy(retractionLengthMm = baseline.retractionLengthMm)
-            SettingKey.RETRACTION_SPEED_MM_PER_S -> copy(retractionSpeedMmPerS = baseline.retractionSpeedMmPerS)
-            SettingKey.Z_HOP_MM -> copy(zHopMm = baseline.zHopMm)
-            SettingKey.FAN_MIN_PERCENT -> copy(fanMinPercent = baseline.fanMinPercent)
-            SettingKey.FAN_MAX_PERCENT -> copy(fanMaxPercent = baseline.fanMaxPercent)
-            SettingKey.AUX_FAN_PERCENT -> copy(auxFanPercent = baseline.auxFanPercent)
-            SettingKey.EXHAUST_FAN_PERCENT -> copy(exhaustFanPercent = baseline.exhaustFanPercent)
-            SettingKey.PRESSURE_ADVANCE_K -> copy(pressureAdvanceK = baseline.pressureAdvanceK)
-            else -> this
-        }
+    private fun resetThermalSetting(key: SettingKey, baseline: SlicerConfig): SlicerConfig = when (key) {
+        SettingKey.NOZZLE_TEMP_FIRST_LAYER_C -> copy(nozzleTempFirstLayerC = baseline.nozzleTempFirstLayerC)
+        SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C -> copy(nozzleTempOtherLayersC = baseline.nozzleTempOtherLayersC)
+        SettingKey.BED_TEMP_FIRST_LAYER_C -> copy(bedTempFirstLayerC = baseline.bedTempFirstLayerC)
+        SettingKey.BED_TEMP_OTHER_LAYERS_C -> copy(bedTempOtherLayersC = baseline.bedTempOtherLayersC)
+        SettingKey.CHAMBER_TEMP_C -> copy(chamberTempC = baseline.chamberTempC)
+        SettingKey.RETRACTION_LENGTH_MM -> copy(retractionLengthMm = baseline.retractionLengthMm)
+        SettingKey.RETRACTION_SPEED_MM_PER_S -> copy(retractionSpeedMmPerS = baseline.retractionSpeedMmPerS)
+        SettingKey.Z_HOP_MM -> copy(zHopMm = baseline.zHopMm)
+        SettingKey.FAN_MIN_PERCENT -> copy(fanMinPercent = baseline.fanMinPercent)
+        SettingKey.FAN_MAX_PERCENT -> copy(fanMaxPercent = baseline.fanMaxPercent)
+        SettingKey.AUX_FAN_PERCENT -> copy(auxFanPercent = baseline.auxFanPercent)
+        SettingKey.EXHAUST_FAN_PERCENT -> copy(exhaustFanPercent = baseline.exhaustFanPercent)
+        SettingKey.PRESSURE_ADVANCE_K -> copy(pressureAdvanceK = baseline.pressureAdvanceK)
+        else -> this
+    }
 
-    private fun resetMultiMaterialSetting(
-        key: SettingKey,
-        baseline: SlicerConfig,
-    ): SlicerConfig =
-        when (key) {
-            SettingKey.PRIME_TOWER_ENABLED -> copy(primeTowerEnabled = baseline.primeTowerEnabled)
-            SettingKey.PRIME_TOWER_WIDTH_MM -> copy(primeTowerWidthMm = baseline.primeTowerWidthMm)
-            SettingKey.FLUSH_VOLUME_MULTIPLIER -> copy(flushVolumeMultiplier = baseline.flushVolumeMultiplier)
-            SettingKey.CUSTOM_START_GCODE -> copy(customStartGcode = baseline.customStartGcode)
-            SettingKey.CUSTOM_END_GCODE -> copy(customEndGcode = baseline.customEndGcode)
-            else -> this
-        }
+    private fun resetMultiMaterialSetting(key: SettingKey, baseline: SlicerConfig): SlicerConfig = when (key) {
+        SettingKey.PRIME_TOWER_ENABLED -> copy(primeTowerEnabled = baseline.primeTowerEnabled)
+        SettingKey.PRIME_TOWER_WIDTH_MM -> copy(primeTowerWidthMm = baseline.primeTowerWidthMm)
+        SettingKey.FLUSH_VOLUME_MULTIPLIER -> copy(flushVolumeMultiplier = baseline.flushVolumeMultiplier)
+        SettingKey.CUSTOM_START_GCODE -> copy(customStartGcode = baseline.customStartGcode)
+        SettingKey.CUSTOM_END_GCODE -> copy(customEndGcode = baseline.customEndGcode)
+        else -> this
+    }
 
     companion object {
         fun supportedLayerHeightsMm(nozzleDiameterMm: Double): List<Double> {
@@ -660,14 +612,10 @@ data class SlicerConfig(
 
         private fun roundHundredths(value: Double): Double = round(value * HUNDREDTHS_SCALE) / HUNDREDTHS_SCALE
 
-        private fun valuesMatch(
-            a: Any,
-            b: Any,
-        ): Boolean =
-            if (a is Double && b is Double) {
-                abs(a - b) <= DOUBLE_DIFF_EPSILON
-            } else {
-                a == b
-            }
+        private fun valuesMatch(a: Any, b: Any): Boolean = if (a is Double && b is Double) {
+            abs(a - b) <= DOUBLE_DIFF_EPSILON
+        } else {
+            a == b
+        }
     }
 }

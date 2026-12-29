@@ -310,11 +310,7 @@ class FoldSliceEngineTest {
         }
     }
 
-    private fun assertAllGcodeMovesInBounds(
-        gcode: String,
-        printer: com.foldslice.slicercore.model.PrinterPreset,
-        hotendMode: HotendMode,
-    ) {
+    private fun assertAllGcodeMovesInBounds(gcode: String, printer: com.foldslice.slicercore.model.PrinterPreset, hotendMode: HotendMode) {
         val bounds = printer.effectivePrintableBounds(hotendMode)
         val xRegex = Regex("X(-?\\d+(?:\\.\\d+)?)")
         val yRegex = Regex("Y(-?\\d+(?:\\.\\d+)?)")

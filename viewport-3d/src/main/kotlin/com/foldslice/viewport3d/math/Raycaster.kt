@@ -7,17 +7,9 @@ import com.foldslice.slicercore.model.Triangle
 import com.foldslice.slicercore.model.Vec3
 import kotlin.math.abs
 
-data class Ray3D(
-    val origin: Vec3,
-    val direction: Vec3,
-)
+data class Ray3D(val origin: Vec3, val direction: Vec3)
 
-data class ObjectHit(
-    val objectId: String,
-    val triangleIndex: Int,
-    val distanceMm: Double,
-    val worldNormal: Vec3,
-) {
+data class ObjectHit(val objectId: String, val triangleIndex: Int, val distanceMm: Double, val worldNormal: Vec3) {
     fun hitPoint(ray: Ray3D): Vec3 = ray.origin + ray.direction * distanceMm
 }
 
@@ -42,13 +34,7 @@ object Raycaster {
      * Unprojects Android touch coordinates (`touchX in [0..viewportWidth]`, `touchY in [0..viewportHeight]`
      * with top-left screen origin) through the inverse of [viewProjectionMatrix] into a normalized world [Ray3D].
      */
-    fun screenToWorldRay(
-        touchX: Float,
-        touchY: Float,
-        viewportWidth: Int,
-        viewportHeight: Int,
-        viewProjectionMatrix: FloatArray,
-    ): Ray3D {
+    fun screenToWorldRay(touchX: Float, touchY: Float, viewportWidth: Int, viewportHeight: Int, viewProjectionMatrix: FloatArray): Ray3D {
         val safeWidth = viewportWidth.coerceAtLeast(1).toDouble()
         val safeHeight = viewportHeight.coerceAtLeast(1).toDouble()
 
@@ -80,10 +66,7 @@ object Raycaster {
      *
      * Returns the closest front-facing triangle hit across all objects, or `null` if no object is hit.
      */
-    fun pickObject(
-        ray: Ray3D,
-        objects: List<PlateObject>,
-    ): ObjectHit? {
+    fun pickObject(ray: Ray3D, objects: List<PlateObject>): ObjectHit? {
         if (objects.isEmpty() || !ray.origin.isFinite || !ray.direction.isFinite) {
             return null
         }
@@ -110,11 +93,7 @@ object Raycaster {
         return bestHit
     }
 
-    private fun findClosestHitOnObject(
-        unitRay: Ray3D,
-        obj: PlateObject,
-        currentBestDistanceMm: Double,
-    ): ObjectHit? {
+    private fun findClosestHitOnObject(unitRay: Ray3D, obj: PlateObject, currentBestDistanceMm: Double): ObjectHit? {
         if (obj.mesh.triangles.isEmpty()) {
             return null
         }
@@ -155,10 +134,7 @@ object Raycaster {
      * Slab-method ray-AABB intersection test. Returns the non-negative entry distance along [ray]
      * (`0.0` when [ray.origin] starts inside [bounds]), or `null` if [ray] misses [bounds].
      */
-    fun intersectAabbDistance(
-        ray: Ray3D,
-        bounds: BoundingBox3,
-    ): Double? {
+    fun intersectAabbDistance(ray: Ray3D, bounds: BoundingBox3): Double? {
         var tMin = 0.0
         var tMax = Double.POSITIVE_INFINITY
 
@@ -187,11 +163,7 @@ object Raycaster {
      * When [frontFacingOnly] is true, back-facing triangles (`ray.direction.dot(outwardNormal) >= 0`)
      * are culled so shared edges never tie-break to hidden rear faces during Lay Flat picking.
      */
-    fun intersectTriangleMoellerTrumbore(
-        ray: Ray3D,
-        triangle: Triangle,
-        frontFacingOnly: Boolean = true,
-    ): Double? {
+    fun intersectTriangleMoellerTrumbore(ray: Ray3D, triangle: Triangle, frontFacingOnly: Boolean = true): Double? {
         val edge1 = triangle.v1 - triangle.v0
         val edge2 = triangle.v2 - triangle.v0
         val pVec = ray.direction.cross(edge2)

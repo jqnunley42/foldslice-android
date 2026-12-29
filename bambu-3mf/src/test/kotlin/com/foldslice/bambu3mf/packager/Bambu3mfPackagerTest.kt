@@ -70,10 +70,10 @@ class Bambu3mfPackagerTest {
                 peakBedTempC = 55,
                 peakChamberTempC = 45,
                 slotUsages =
-                    listOf(
-                        FilamentSlotUsage(1, "PLA", "#00AE42", 3.10, 9.25, 0.18),
-                        FilamentSlotUsage(2, "PETG", "#1E88E5", 1.02, 3.09, 0.07),
-                    ),
+                listOf(
+                    FilamentSlotUsage(1, "PLA", "#00AE42", 3.10, 9.25, 0.18),
+                    FilamentSlotUsage(2, "PETG", "#1E88E5", 1.02, 3.09, 0.07),
+                ),
                 layerCount = 2,
             )
         val layers =
@@ -83,19 +83,19 @@ class Bambu3mfPackagerTest {
                     zHeightMm = 0.2,
                     layerHeightMm = 0.2,
                     segments =
-                        listOf(
-                            ToolpathSegment(150f, 150f, 0.2f, 170f, 150f, 0.2f, MoveType.OUTER_WALL, 1.0, 200.0, 1, 0),
-                            ToolpathSegment(170f, 150f, 0.2f, 170f, 170f, 0.2f, MoveType.OUTER_WALL, 1.0, 200.0, 1, 0),
-                        ),
+                    listOf(
+                        ToolpathSegment(150f, 150f, 0.2f, 170f, 150f, 0.2f, MoveType.OUTER_WALL, 1.0, 200.0, 1, 0),
+                        ToolpathSegment(170f, 150f, 0.2f, 170f, 170f, 0.2f, MoveType.OUTER_WALL, 1.0, 200.0, 1, 0),
+                    ),
                 ),
                 SlicedLayer(
                     index = 1,
                     zHeightMm = 0.4,
                     layerHeightMm = 0.2,
                     segments =
-                        listOf(
-                            ToolpathSegment(150f, 170f, 0.4f, 170f, 170f, 0.4f, MoveType.SUPPORT, 0.8, 150.0, 2, 1),
-                        ),
+                    listOf(
+                        ToolpathSegment(150f, 170f, 0.4f, 170f, 170f, 0.4f, MoveType.SUPPORT, 0.8, 150.0, 2, 1),
+                    ),
                 ),
             )
         val plate =
@@ -158,10 +158,7 @@ class Bambu3mfPackagerTest {
         assertEquals("1 0 0 0 1 0 0 0 1 160 160 0", buildItem.getAttribute("transform"))
     }
 
-    private fun verifyGcodeAndMd5(
-        entries: Map<String, ByteArray>,
-        expectedGcode: String,
-    ) {
+    private fun verifyGcodeAndMd5(entries: Map<String, ByteArray>, expectedGcode: String) {
         val gcodeBytes = entries.getValue(Bambu3mfFormatConstants.PLATE_1_GCODE_ENTRY_PATH)
         assertEquals(expectedGcode, String(gcodeBytes, Charsets.UTF_8))
         val md5Text = String(entries.getValue(Bambu3mfFormatConstants.PLATE_1_GCODE_MD5_ENTRY_PATH), Charsets.UTF_8)
@@ -241,15 +238,11 @@ class Bambu3mfPackagerTest {
         assertTrue("Thumbnail pixels must be non-uniform", decoded.rgbaPixels.toSet().size > 20)
     }
 
-    private fun firstArrayText(
-        obj: kotlinx.serialization.json.JsonObject,
-        key: String,
-    ): String? =
-        obj[key]
-            ?.jsonArray
-            ?.get(0)
-            ?.jsonPrimitive
-            ?.content
+    private fun firstArrayText(obj: kotlinx.serialization.json.JsonObject, key: String): String? = obj[key]
+        ?.jsonArray
+        ?.get(0)
+        ?.jsonPrimitive
+        ?.content
 
     @Test
     fun escapesXmlAndStripsControlCharactersInUntrustedMetadata() {
@@ -300,17 +293,17 @@ class Bambu3mfPackagerTest {
                     layers = emptyList(),
                     gcode = "G28\n",
                     summary =
-                        PrintSummary(
-                            estimatedTimeSeconds = 123,
-                            totalFilamentGrams = 9.87,
-                            totalFilamentMeters = 3.21,
-                            totalCostUsd = 0.19,
-                            peakNozzleTempC = 220,
-                            peakBedTempC = 55,
-                            peakChamberTempC = 0,
-                            slotUsages = listOf(FilamentSlotUsage(1, "PLA", "#00AE42", 3.21, 9.87, 0.19)),
-                            layerCount = 0,
-                        ),
+                    PrintSummary(
+                        estimatedTimeSeconds = 123,
+                        totalFilamentGrams = 9.87,
+                        totalFilamentMeters = 3.21,
+                        totalCostUsd = 0.19,
+                        peakNozzleTempC = 220,
+                        peakBedTempC = 55,
+                        peakChamberTempC = 0,
+                        slotUsages = listOf(FilamentSlotUsage(1, "PLA", "#00AE42", 3.21, 9.87, 0.19)),
+                        layerCount = 0,
+                    ),
                 )
             val entries = unzipAll(Bambu3mfPackager.packageToBytes(plate, emptyList(), thumbnailWidth = 64, thumbnailHeight = 64))
             val sliceInfo = String(entries.getValue(Bambu3mfFormatConstants.SLICE_INFO_ENTRY_PATH), Charsets.UTF_8)
@@ -342,10 +335,7 @@ class Bambu3mfPackagerTest {
         return factory.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
     }
 
-    private fun elementList(
-        doc: Document,
-        tagName: String,
-    ): List<Element> {
+    private fun elementList(doc: Document, tagName: String): List<Element> {
         val nodes = doc.getElementsByTagName(tagName)
         return List(nodes.length) { nodes.item(it) as Element }
     }

@@ -15,10 +15,7 @@ private const val MATRIX_4X4_SIZE: Int = 16
 private const val TRIANGLE_VERTEX_DIVISOR: Double = 3.0
 
 @Serializable
-data class Vec2(
-    val x: Double,
-    val y: Double,
-) {
+data class Vec2(val x: Double, val y: Double) {
     val lengthSquared: Double
         get() = x * x + y * y
 
@@ -57,11 +54,7 @@ data class Vec2(
 }
 
 @Serializable
-data class Vec3(
-    val x: Double,
-    val y: Double,
-    val z: Double,
-) {
+data class Vec3(val x: Double, val y: Double, val z: Double) {
     val lengthSquared: Double
         get() = x * x + y * y + z * z
 
@@ -83,12 +76,11 @@ data class Vec3(
 
     fun dot(other: Vec3): Double = x * other.x + y * other.y + z * other.z
 
-    fun cross(other: Vec3): Vec3 =
-        Vec3(
-            x = y * other.z - z * other.y,
-            y = z * other.x - x * other.z,
-            z = x * other.y - y * other.x,
-        )
+    fun cross(other: Vec3): Vec3 = Vec3(
+        x = y * other.z - z * other.y,
+        y = z * other.x - x * other.z,
+        z = x * other.y - y * other.x,
+    )
 
     fun distanceSquaredTo(other: Vec3): Double = (this - other).lengthSquared
 
@@ -110,10 +102,7 @@ data class Vec3(
 }
 
 @Serializable
-data class BoundingBox3(
-    val min: Vec3,
-    val max: Vec3,
-) {
+data class BoundingBox3(val min: Vec3, val max: Vec3) {
     val sizeX: Double
         get() = (max.x - min.x).coerceAtLeast(0.0)
 
@@ -140,18 +129,14 @@ data class BoundingBox3(
         heightMm: Double,
         offsetXMm: Double = 0.0,
         toleranceMm: Double = DEFAULT_BOUNDS_TOLERANCE_MM,
-    ): Boolean =
-        min.x >= offsetXMm - toleranceMm &&
-            max.x <= offsetXMm + widthMm + toleranceMm &&
-            min.y >= -toleranceMm &&
-            max.y <= depthMm + toleranceMm &&
-            min.z >= -toleranceMm &&
-            max.z <= heightMm + toleranceMm
+    ): Boolean = min.x >= offsetXMm - toleranceMm &&
+        max.x <= offsetXMm + widthMm + toleranceMm &&
+        min.y >= -toleranceMm &&
+        max.y <= depthMm + toleranceMm &&
+        min.z >= -toleranceMm &&
+        max.z <= heightMm + toleranceMm
 
-    fun isWithin(
-        container: BoundingBox3,
-        toleranceMm: Double = DEFAULT_BOUNDS_TOLERANCE_MM,
-    ): Boolean =
+    fun isWithin(container: BoundingBox3, toleranceMm: Double = DEFAULT_BOUNDS_TOLERANCE_MM): Boolean =
         min.x >= container.min.x - toleranceMm &&
             max.x <= container.max.x + toleranceMm &&
             min.y >= container.min.y - toleranceMm &&
@@ -165,29 +150,25 @@ data class BoundingBox3(
         toleranceMm: Double = DEFAULT_BOUNDS_TOLERANCE_MM,
     ): Boolean = isWithin(printer.effectivePrintableBounds(hotendMode), toleranceMm)
 
-    fun contains(
-        point: Vec3,
-        toleranceMm: Double = DEFAULT_BOUNDS_TOLERANCE_MM,
-    ): Boolean =
+    fun contains(point: Vec3, toleranceMm: Double = DEFAULT_BOUNDS_TOLERANCE_MM): Boolean =
         point.x in (min.x - toleranceMm)..(max.x + toleranceMm) &&
             point.y in (min.y - toleranceMm)..(max.y + toleranceMm) &&
             point.z in (min.z - toleranceMm)..(max.z + toleranceMm)
 
-    fun union(other: BoundingBox3): BoundingBox3 =
-        BoundingBox3(
-            min =
-                Vec3(
-                    x = minOf(min.x, other.min.x),
-                    y = minOf(min.y, other.min.y),
-                    z = minOf(min.z, other.min.z),
-                ),
-            max =
-                Vec3(
-                    x = maxOf(max.x, other.max.x),
-                    y = maxOf(max.y, other.max.y),
-                    z = maxOf(max.z, other.max.z),
-                ),
-        )
+    fun union(other: BoundingBox3): BoundingBox3 = BoundingBox3(
+        min =
+        Vec3(
+            x = minOf(min.x, other.min.x),
+            y = minOf(min.y, other.min.y),
+            z = minOf(min.z, other.min.z),
+        ),
+        max =
+        Vec3(
+            x = maxOf(max.x, other.max.x),
+            y = maxOf(max.y, other.max.y),
+            z = maxOf(max.z, other.max.z),
+        ),
+    )
 
     companion object {
         val EMPTY: BoundingBox3 = BoundingBox3(Vec3.ZERO, Vec3.ZERO)
@@ -222,12 +203,7 @@ data class BoundingBox3(
 }
 
 @Serializable
-data class Triangle(
-    val v0: Vec3,
-    val v1: Vec3,
-    val v2: Vec3,
-    val normal: Vec3 = computeUnitNormal(v0, v1, v2),
-) {
+data class Triangle(val v0: Vec3, val v1: Vec3, val v2: Vec3, val normal: Vec3 = computeUnitNormal(v0, v1, v2)) {
     val unitNormal: Vec3
         get() = computeUnitNormal(v0, v1, v2)
 
@@ -249,19 +225,12 @@ data class Triangle(
             )
 
     companion object {
-        fun computeUnitNormal(
-            v0: Vec3,
-            v1: Vec3,
-            v2: Vec3,
-        ): Vec3 = (v1 - v0).cross(v2 - v0).normalized()
+        fun computeUnitNormal(v0: Vec3, v1: Vec3, v2: Vec3): Vec3 = (v1 - v0).cross(v2 - v0).normalized()
     }
 }
 
 @Serializable
-data class Mesh3D(
-    val name: String,
-    val triangles: List<Triangle>,
-) {
+data class Mesh3D(val name: String, val triangles: List<Triangle>) {
     val triangleCount: Int
         get() = triangles.size
 
@@ -393,15 +362,11 @@ data class Transform3D(
         return Mesh3D(name = mesh.name, triangles = transformed)
     }
 
-    private fun applyMatrix(
-        m: DoubleArray,
-        p: Vec3,
-    ): Vec3 =
-        Vec3(
-            x = m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3],
-            y = m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7],
-            z = m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11],
-        )
+    private fun applyMatrix(m: DoubleArray, p: Vec3): Vec3 = Vec3(
+        x = m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3],
+        y = m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7],
+        z = m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11],
+    )
 
     companion object {
         val IDENTITY: Transform3D = Transform3D()
@@ -569,11 +534,7 @@ object DemoMeshes {
         return Mesh3D(name = "Hollow Cylinder 30x20x30mm", triangles = triangles)
     }
 
-    private fun cylinderPoint(
-        radius: Double,
-        index: Int,
-        z: Double,
-    ): Vec3 {
+    private fun cylinderPoint(radius: Double, index: Int, z: Double): Vec3 {
         val angle = 2.0 * PI * index.toDouble() / CYLINDER_SEGMENTS.toDouble()
         return Vec3(
             x = radius * cos(angle),
@@ -582,25 +543,12 @@ object DemoMeshes {
         )
     }
 
-    private data class Quad2XZ(
-        val bl: Vec2,
-        val br: Vec2,
-        val tr: Vec2,
-        val tl: Vec2,
-    )
+    private data class Quad2XZ(val bl: Vec2, val br: Vec2, val tr: Vec2, val tl: Vec2)
 
-    private fun extrudeQuadsAlongY(
-        name: String,
-        quads: List<Quad2XZ>,
-        yMin: Double,
-        yMax: Double,
-    ): Mesh3D {
+    private fun extrudeQuadsAlongY(name: String, quads: List<Quad2XZ>, yMin: Double, yMax: Double): Mesh3D {
         val directedEdges = mutableMapOf<Pair<Vec2, Vec2>, Int>()
 
-        fun recordEdge(
-            a: Vec2,
-            b: Vec2,
-        ) {
+        fun recordEdge(a: Vec2, b: Vec2) {
             val reverse = b to a
             val revCount = directedEdges[reverse]
             if (revCount != null && revCount > 0) {

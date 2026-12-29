@@ -59,18 +59,12 @@ internal object XmlSanitizer {
         return out.toString()
     }
 
-    fun formatDecimal(
-        value: Double,
-        decimals: Int = 2,
-    ): String {
+    fun formatDecimal(value: Double, decimals: Int = 2): String {
         val normalized = if (!value.isFinite() || abs(value) <= ZERO_EPSILON) 0.0 else value
         return String.format(Locale.US, "%.${decimals}f", normalized)
     }
 
-    fun formatCompactDecimal(
-        value: Double,
-        maxDecimals: Int = 4,
-    ): String {
+    fun formatCompactDecimal(value: Double, maxDecimals: Int = 4): String {
         val formatted = formatDecimal(value, maxDecimals)
         if (!formatted.contains('.')) {
             return formatted
@@ -79,10 +73,7 @@ internal object XmlSanitizer {
         return if (trimmed == "-0" || trimmed.isEmpty()) "0" else trimmed
     }
 
-    fun normalizeColorHexRgb(
-        rawColor: String,
-        fallback: String = DEFAULT_COLOR_HEX,
-    ): String {
+    fun normalizeColorHexRgb(rawColor: String, fallback: String = DEFAULT_COLOR_HEX): String {
         val stripped = rawColor.trim().removePrefix("#").uppercase(Locale.US)
         val isHexOnly = stripped.all { it in '0'..'9' || it in 'A'..'F' }
         if (!isHexOnly) {

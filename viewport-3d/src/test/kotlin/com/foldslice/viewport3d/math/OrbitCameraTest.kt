@@ -166,10 +166,7 @@ class OrbitCameraTest {
         assertEquals(0.0, worldTangent.dot(worldNormal), 1e-5)
     }
 
-    private fun assertInvertibleToIdentity(
-        matrix: FloatArray,
-        tolerance: Double,
-    ) {
+    private fun assertInvertibleToIdentity(matrix: FloatArray, tolerance: Double) {
         val inv = Mat4.invert(matrix)
         assertNotNull("Expected matrix to be invertible", inv)
         val product = Mat4.multiply(matrix, checkNotNull(inv))

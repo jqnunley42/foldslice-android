@@ -222,10 +222,7 @@ internal object BuiltInOrcaProfiles {
         }
     }
 
-    private fun buildFilamentJson(
-        name: String,
-        filament: FilamentPreset,
-    ): JsonObject {
+    private fun buildFilamentJson(name: String, filament: FilamentPreset): JsonObject {
         val bedTemp = filament.bedTempForPlate(PlateType.TEXTURED_PEI)
         return profileOf(
             "name" to JsonPrimitive(name),

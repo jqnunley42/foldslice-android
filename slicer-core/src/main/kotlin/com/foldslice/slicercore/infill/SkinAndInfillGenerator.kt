@@ -26,10 +26,7 @@ private const val CHAIN_JOIN_TOLERANCE_MM: Double = 0.02
 private const val INTERVAL_END_EPS: Double = 1e-6
 private const val FULL_COVERAGE_EPS: Double = 0.02
 
-data class LayerInfillResult(
-    val skinPaths: List<List<Vec2>>,
-    val sparsePaths: List<List<Vec2>>,
-)
+data class LayerInfillResult(val skinPaths: List<List<Vec2>>, val sparsePaths: List<List<Vec2>>)
 
 object SkinAndInfillGenerator {
     fun generate(
@@ -238,10 +235,7 @@ object SkinAndInfillGenerator {
         return clippedChains.filter { it.size >= 2 }
     }
 
-    private fun filterChainToSparseInterior(
-        chain: List<Vec2>,
-        neighborLayers: List<List<PolygonRegion2D>>,
-    ): List<List<Vec2>> {
+    private fun filterChainToSparseInterior(chain: List<Vec2>, neighborLayers: List<List<PolygonRegion2D>>): List<List<Vec2>> {
         if (neighborLayers.isEmpty()) {
             return listOf(chain)
         }
@@ -290,11 +284,7 @@ object SkinAndInfillGenerator {
         return active
     }
 
-    private fun insideUnionIntervals(
-        a: Vec2,
-        b: Vec2,
-        regions: List<PolygonRegion2D>,
-    ): List<Interval1D> {
+    private fun insideUnionIntervals(a: Vec2, b: Vec2, regions: List<PolygonRegion2D>): List<Interval1D> {
         if (regions.isEmpty()) {
             return emptyList()
         }
@@ -325,11 +315,7 @@ object SkinAndInfillGenerator {
         return remaining
     }
 
-    private fun appendIntervalSegments(
-        line: Segment2D,
-        intervals: List<Interval1D>,
-        out: MutableList<Segment2D>,
-    ) {
+    private fun appendIntervalSegments(line: Segment2D, intervals: List<Interval1D>, out: MutableList<Segment2D>) {
         val ab = line.b - line.a
         val len = ab.length
         for (iv in intervals) {
@@ -339,11 +325,7 @@ object SkinAndInfillGenerator {
         }
     }
 
-    private fun chainZigZag(
-        segments: List<Segment2D>,
-        coreRegions: List<PolygonRegion2D>,
-        maxLinkDistMm: Double,
-    ): List<List<Vec2>> {
+    private fun chainZigZag(segments: List<Segment2D>, coreRegions: List<PolygonRegion2D>, maxLinkDistMm: Double): List<List<Vec2>> {
         if (segments.isEmpty()) {
             return emptyList()
         }
@@ -375,11 +357,7 @@ object SkinAndInfillGenerator {
         return chains
     }
 
-    private fun linkStaysInsideCore(
-        a: Vec2,
-        b: Vec2,
-        coreRegions: List<PolygonRegion2D>,
-    ): Boolean {
+    private fun linkStaysInsideCore(a: Vec2, b: Vec2, coreRegions: List<PolygonRegion2D>): Boolean {
         if (a.distanceTo(b) < MIN_INFILL_SEG_LEN_MM) {
             return true
         }

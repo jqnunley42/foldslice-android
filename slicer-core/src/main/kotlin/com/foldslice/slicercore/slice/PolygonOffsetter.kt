@@ -21,11 +21,7 @@ private const val SDF_CLEARANCE_RATIO: Double = 0.75
  * - For both, outward unit normal of edge `(a -> b)` is `(ty, -tx)`.
  */
 object PolygonOffsetter {
-    fun offsetPolygon(
-        rawPoly: List<Vec2>,
-        deltaMm: Double,
-        miterLimit: Double = DEFAULT_MITER_LIMIT,
-    ): List<List<Vec2>> {
+    fun offsetPolygon(rawPoly: List<Vec2>, deltaMm: Double, miterLimit: Double = DEFAULT_MITER_LIMIT): List<List<Vec2>> {
         val poly = Polygon2D.removeNearDuplicates(rawPoly)
         if (poly.size < 3) {
             return emptyList()
@@ -47,12 +43,7 @@ object PolygonOffsetter {
         return offsetSinglePolygonViaSdf(poly, deltaMm, origArea > 0.0)
     }
 
-    private fun isValidRawOffset(
-        candidate: List<Vec2>,
-        original: List<Vec2>,
-        origArea: Double,
-        deltaMm: Double,
-    ): Boolean {
+    private fun isValidRawOffset(candidate: List<Vec2>, original: List<Vec2>, origArea: Double, deltaMm: Double): Boolean {
         if (candidate.size < 3) {
             return false
         }
@@ -63,11 +54,7 @@ object PolygonOffsetter {
             satisfiesDistanceConstraint(candidate, original, deltaMm, origArea > 0.0)
     }
 
-    fun offsetRegion(
-        region: PolygonRegion2D,
-        deltaMm: Double,
-        miterLimit: Double = DEFAULT_MITER_LIMIT,
-    ): List<PolygonRegion2D> {
+    fun offsetRegion(region: PolygonRegion2D, deltaMm: Double, miterLimit: Double = DEFAULT_MITER_LIMIT): List<PolygonRegion2D> {
         if (abs(deltaMm) <= OFFSET_EPSILON_MM) {
             return listOf(region)
         }
@@ -95,11 +82,7 @@ object PolygonOffsetter {
         return offsetRegionViaSdf(normalized, deltaMm)
     }
 
-    fun offsetRegions(
-        regions: List<PolygonRegion2D>,
-        deltaMm: Double,
-        miterLimit: Double = DEFAULT_MITER_LIMIT,
-    ): List<PolygonRegion2D> {
+    fun offsetRegions(regions: List<PolygonRegion2D>, deltaMm: Double, miterLimit: Double = DEFAULT_MITER_LIMIT): List<PolygonRegion2D> {
         if (abs(deltaMm) <= OFFSET_EPSILON_MM) {
             return regions
         }
@@ -110,11 +93,7 @@ object PolygonOffsetter {
         return out
     }
 
-    private fun buildRawMiterOffset(
-        poly: List<Vec2>,
-        deltaMm: Double,
-        miterLimit: Double,
-    ): List<Vec2> {
+    private fun buildRawMiterOffset(poly: List<Vec2>, deltaMm: Double, miterLimit: Double): List<Vec2> {
         val n = poly.size
         val normals = Array(n) { Vec2.ZERO }
         for (i in 0 until n) {
@@ -167,12 +146,7 @@ object PolygonOffsetter {
         return result
     }
 
-    private fun satisfiesDistanceConstraint(
-        candidate: List<Vec2>,
-        original: List<Vec2>,
-        deltaMm: Double,
-        isOuterCcw: Boolean,
-    ): Boolean {
+    private fun satisfiesDistanceConstraint(candidate: List<Vec2>, original: List<Vec2>, deltaMm: Double, isOuterCcw: Boolean): Boolean {
         val minAllowed = abs(deltaMm) * SDF_CLEARANCE_RATIO
         val expectInside = if (isOuterCcw) deltaMm < 0.0 else deltaMm > 0.0
         for (i in candidate.indices) {
@@ -189,10 +163,7 @@ object PolygonOffsetter {
         return true
     }
 
-    private fun holesCollideOrEscape(
-        outer: List<Vec2>,
-        holes: List<List<Vec2>>,
-    ): Boolean {
+    private fun holesCollideOrEscape(outer: List<Vec2>, holes: List<List<Vec2>>): Boolean {
         if (holes.isEmpty()) {
             return false
         }
@@ -219,10 +190,7 @@ object PolygonOffsetter {
         return false
     }
 
-    private fun polygonsIntersect(
-        a: List<Vec2>,
-        b: List<Vec2>,
-    ): Boolean {
+    private fun polygonsIntersect(a: List<Vec2>, b: List<Vec2>): Boolean {
         val ba = Polygon2D.polygonBounds(a)
         val bb = Polygon2D.polygonBounds(b)
         if (!ba.intersects(bb)) {
@@ -242,11 +210,7 @@ object PolygonOffsetter {
         return false
     }
 
-    private fun offsetSinglePolygonViaSdf(
-        poly: List<Vec2>,
-        deltaMm: Double,
-        isOuterCcw: Boolean,
-    ): List<List<Vec2>> {
+    private fun offsetSinglePolygonViaSdf(poly: List<Vec2>, deltaMm: Double, isOuterCcw: Boolean): List<List<Vec2>> {
         val pad = maxOf(abs(deltaMm) * 1.5, 0.5)
         val bounds = Polygon2D.polygonBounds(poly).expanded(pad)
         val step = maxOf(abs(deltaMm) * 0.25, SDF_MIN_STEP_MM)
@@ -273,10 +237,7 @@ object PolygonOffsetter {
             .map { Polygon2D.ensureWinding(it, ccw = isOuterCcw) }
     }
 
-    private fun offsetRegionViaSdf(
-        region: PolygonRegion2D,
-        deltaMm: Double,
-    ): List<PolygonRegion2D> {
+    private fun offsetRegionViaSdf(region: PolygonRegion2D, deltaMm: Double): List<PolygonRegion2D> {
         val pad = maxOf(abs(deltaMm) * 1.5, 0.5)
         val bounds = region.bounds.expanded(pad)
         val step = maxOf(abs(deltaMm) * 0.25, SDF_MIN_STEP_MM)

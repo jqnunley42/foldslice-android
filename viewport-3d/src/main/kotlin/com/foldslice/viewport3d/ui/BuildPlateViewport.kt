@@ -41,11 +41,11 @@ fun BuildPlateViewport(
     showToolpathPreview: Boolean,
     showTravelMoves: Boolean,
     showOverhangHeatTint: Boolean,
-    overhangThresholdDeg: Double = Viewport3dDefaults.DEFAULT_OVERHANG_THRESHOLD_DEG,
-    isLayFlatPickMode: Boolean = false,
     onObjectSelected: (String?) -> Unit,
     onFacePickedForLayFlat: (objectId: String, triangleIndex: Int) -> Unit,
     modifier: Modifier = Modifier,
+    overhangThresholdDeg: Double = Viewport3dDefaults.DEFAULT_OVERHANG_THRESHOLD_DEG,
+    isLayFlatPickMode: Boolean = false,
     slotColorsHex: Map<Int, String> = emptyMap(),
     ghostMeshesInToolpathMode: Boolean = true,
     resetCameraTrigger: Int = 0,
@@ -124,9 +124,9 @@ fun BuildPlateViewport(
 
     AndroidView(
         modifier =
-            modifier.semantics {
-                contentDescription = "3D Build Plate Viewport"
-            },
+        modifier.semantics {
+            contentDescription = "3D Build Plate Viewport"
+        },
         factory = {
             glSurfaceView.apply {
                 setCallbacks(

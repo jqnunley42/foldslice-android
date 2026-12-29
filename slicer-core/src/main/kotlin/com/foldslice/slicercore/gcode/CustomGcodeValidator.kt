@@ -12,10 +12,7 @@ private const val COORD_TOLERANCE_MM: Double = 1e-3
 object CustomGcodeValidator {
     private val WORD_REGEX = Regex("([A-Za-z])(-?\\d+(?:\\.\\d+)?)")
 
-    fun sanitizeComment(
-        raw: String,
-        maxLength: Int = 200,
-    ): String {
+    fun sanitizeComment(raw: String, maxLength: Int = 200): String {
         val sb = StringBuilder(minOf(raw.length, maxLength))
         for (ch in raw) {
             if (sb.length >= maxLength) {
@@ -36,12 +33,7 @@ object CustomGcodeValidator {
      * Throws [SlicerException.MalformedFormat] on out-of-range temperatures and
      * [SlicerException.OutOfPrintableBounds] on out-of-bounds absolute `G0`/`G1` moves.
      */
-    fun validate(
-        gcode: String,
-        printer: PrinterPreset,
-        hotendMode: HotendMode,
-        label: String,
-    ): List<String> {
+    fun validate(gcode: String, printer: PrinterPreset, hotendMode: HotendMode, label: String): List<String> {
         if (gcode.isBlank()) {
             return emptyList()
         }
@@ -129,13 +121,7 @@ object CustomGcodeValidator {
         return nextAbsolute
     }
 
-    private fun validateTempRange(
-        commandPart: String,
-        commandName: String,
-        maxTempC: Int,
-        label: String,
-        lineNumber: Int,
-    ) {
+    private fun validateTempRange(commandPart: String, commandName: String, maxTempC: Int, label: String, lineNumber: Int) {
         val temp = extractWord(commandPart, 'S') ?: extractWord(commandPart, 'R') ?: return
         if (!temp.isFinite() || temp < 0.0 || temp > maxTempC.toDouble()) {
             throw SlicerException.MalformedFormat(
@@ -144,13 +130,7 @@ object CustomGcodeValidator {
         }
     }
 
-    private fun validateChamberTemp(
-        commandPart: String,
-        commandName: String,
-        printer: PrinterPreset,
-        label: String,
-        lineNumber: Int,
-    ) {
+    private fun validateChamberTemp(commandPart: String, commandName: String, printer: PrinterPreset, label: String, lineNumber: Int) {
         val temp = extractWord(commandPart, 'S') ?: extractWord(commandPart, 'R') ?: return
         val allowedMax = if (printer.hasActiveChamber) printer.maxChamberTempC else 0
         if (!temp.isFinite() || temp < 0.0 || temp > allowedMax.toDouble()) {
@@ -182,10 +162,7 @@ object CustomGcodeValidator {
         }
     }
 
-    private fun extractWord(
-        commandPart: String,
-        letter: Char,
-    ): Double? {
+    private fun extractWord(commandPart: String, letter: Char): Double? {
         val target = letter.uppercaseChar()
         for (match in WORD_REGEX.findAll(commandPart)) {
             if (match.groupValues[1][0].uppercaseChar() == target) {

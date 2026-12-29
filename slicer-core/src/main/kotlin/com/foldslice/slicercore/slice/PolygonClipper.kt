@@ -17,18 +17,10 @@ private const val PARALLEL_CROSS_EPS: Double = 1e-12
 private const val CHAIN_STITCH_GAP_MM: Double = 0.02
 private const val DEG_TO_RAD: Double = PI / 180.0
 
-data class Interval1D(
-    val start: Double,
-    val end: Double,
-)
+data class Interval1D(val start: Double, val end: Double)
 
 object PolygonClipper {
-    fun generateParallelScanlines(
-        bounds: Rect2D,
-        angleDeg: Double,
-        spacingMm: Double,
-        phaseOffsetMm: Double = 0.0,
-    ): List<Segment2D> {
+    fun generateParallelScanlines(bounds: Rect2D, angleDeg: Double, spacingMm: Double, phaseOffsetMm: Double = 0.0): List<Segment2D> {
         if (spacingMm <= MIN_SPACING_EPS_MM || bounds.width <= 0.0 || bounds.height <= 0.0) {
             return emptyList()
         }
@@ -82,11 +74,7 @@ object PolygonClipper {
      * Computes sorted, disjoint parametric intervals `[t0, t1]` within `[0, 1]` where segment [a]->[b]
      * lies strictly inside [region] (inside outer and outside all holes).
      */
-    fun segmentInsideIntervals(
-        a: Vec2,
-        b: Vec2,
-        region: PolygonRegion2D,
-    ): List<Interval1D> {
+    fun segmentInsideIntervals(a: Vec2, b: Vec2, region: PolygonRegion2D): List<Interval1D> {
         val segBounds = Rect2D(minOf(a.x, b.x), minOf(a.y, b.y), maxOf(a.x, b.x), maxOf(a.y, b.y))
         if (!segBounds.intersects(region.bounds, BOUNDS_INTERSECT_PAD_MM)) {
             return emptyList()
@@ -145,10 +133,7 @@ object PolygonClipper {
         return result
     }
 
-    fun intersectIntervals(
-        a: List<Interval1D>,
-        b: List<Interval1D>,
-    ): List<Interval1D> {
+    fun intersectIntervals(a: List<Interval1D>, b: List<Interval1D>): List<Interval1D> {
         if (a.isEmpty() || b.isEmpty()) {
             return emptyList()
         }
@@ -170,10 +155,7 @@ object PolygonClipper {
         return result
     }
 
-    fun subtractIntervals(
-        base: List<Interval1D>,
-        subtract: List<Interval1D>,
-    ): List<Interval1D> {
+    fun subtractIntervals(base: List<Interval1D>, subtract: List<Interval1D>): List<Interval1D> {
         if (base.isEmpty() || subtract.isEmpty()) {
             return base
         }
@@ -202,10 +184,7 @@ object PolygonClipper {
         return result
     }
 
-    fun clipLineSegmentsToRegions(
-        segments: List<Segment2D>,
-        regions: List<PolygonRegion2D>,
-    ): List<Segment2D> {
+    fun clipLineSegmentsToRegions(segments: List<Segment2D>, regions: List<PolygonRegion2D>): List<Segment2D> {
         val result = mutableListOf<Segment2D>()
         for (seg in segments) {
             val allIntervals = mutableListOf<Interval1D>()
@@ -224,10 +203,7 @@ object PolygonClipper {
         return result
     }
 
-    fun clipLineSegmentsOutsideRegions(
-        segments: List<Segment2D>,
-        exclusions: List<PolygonRegion2D>,
-    ): List<Segment2D> {
+    fun clipLineSegmentsOutsideRegions(segments: List<Segment2D>, exclusions: List<PolygonRegion2D>): List<Segment2D> {
         val result = mutableListOf<Segment2D>()
         for (seg in segments) {
             val insideAll = mutableListOf<Interval1D>()
@@ -246,10 +222,7 @@ object PolygonClipper {
         return result
     }
 
-    fun clipPolylineToRegions(
-        polyline: List<Vec2>,
-        regions: List<PolygonRegion2D>,
-    ): List<List<Vec2>> {
+    fun clipPolylineToRegions(polyline: List<Vec2>, regions: List<PolygonRegion2D>): List<List<Vec2>> {
         if (polyline.size < 2 || regions.isEmpty()) {
             return emptyList()
         }
@@ -291,12 +264,7 @@ object PolygonClipper {
         return chains.filter { it.size >= 2 }
     }
 
-    private fun collectPolygonIntersections(
-        a: Vec2,
-        b: Vec2,
-        poly: List<Vec2>,
-        paramsOut: MutableList<Double>,
-    ) {
+    private fun collectPolygonIntersections(a: Vec2, b: Vec2, poly: List<Vec2>, paramsOut: MutableList<Double>) {
         val r = b - a
         for (i in poly.indices) {
             val c = poly[i]

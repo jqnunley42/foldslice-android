@@ -20,11 +20,7 @@ enum class MeshFormat {
 }
 
 fun interface FormatMeshParser {
-    fun parse(
-        fileName: String,
-        input: InputStream,
-        declaredSizeBytes: Long?,
-    ): List<Mesh3D>
+    fun parse(fileName: String, input: InputStream, declaredSizeBytes: Long?): List<Mesh3D>
 }
 
 object MeshImportService {
@@ -32,11 +28,7 @@ object MeshImportService {
     private val objParser: FormatMeshParser = ObjParser()
     private val threeMfParser: FormatMeshParser = ThreeMfMeshParser()
 
-    fun parse(
-        fileName: String,
-        inputProvider: () -> InputStream,
-        declaredSizeBytes: Long? = null,
-    ): List<Mesh3D> {
+    fun parse(fileName: String, inputProvider: () -> InputStream, declaredSizeBytes: Long? = null): List<Mesh3D> {
         if (declaredSizeBytes != null && declaredSizeBytes > SlicerLimits.MAX_INPUT_BYTES) {
             throw SlicerException.FileTooLarge(actualBytes = declaredSizeBytes)
         }
@@ -74,11 +66,7 @@ internal class BoundedCountingInputStream(
         return next
     }
 
-    override fun read(
-        b: ByteArray,
-        off: Int,
-        len: Int,
-    ): Int {
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
         val count = delegate.read(b, off, len)
         if (count > 0) {
             incrementCount(count.toLong())
@@ -120,19 +108,14 @@ internal class BoundedCountingInputStream(
     }
 }
 
-internal class TriangleCollector(
-    private val maxTriangles: Int = SlicerLimits.MAX_TRIANGLES,
-) {
+internal class TriangleCollector(private val maxTriangles: Int = SlicerLimits.MAX_TRIANGLES) {
     var acceptedCount: Int = 0
         private set
 
     var rawSubmittedCount: Int = 0
         private set
 
-    fun validateCoordinate(
-        value: Double,
-        axisName: String,
-    ): Double {
+    fun validateCoordinate(value: Double, axisName: String): Double {
         if (!value.isFinite()) {
             throw SlicerException.InvalidGeometry("Non-finite $axisName coordinate: $value")
         }
@@ -144,25 +127,15 @@ internal class TriangleCollector(
         return value
     }
 
-    fun validateVertex(
-        x: Double,
-        y: Double,
-        z: Double,
-    ): Vec3 =
-        Vec3(
-            x = validateCoordinate(x, "x"),
-            y = validateCoordinate(y, "y"),
-            z = validateCoordinate(z, "z"),
-        )
+    fun validateVertex(x: Double, y: Double, z: Double): Vec3 = Vec3(
+        x = validateCoordinate(x, "x"),
+        y = validateCoordinate(y, "y"),
+        z = validateCoordinate(z, "z"),
+    )
 
     fun validateVertex(vertex: Vec3): Vec3 = validateVertex(vertex.x, vertex.y, vertex.z)
 
-    fun addTriangle(
-        target: MutableList<Triangle>,
-        v0: Vec3,
-        v1: Vec3,
-        v2: Vec3,
-    ) {
+    fun addTriangle(target: MutableList<Triangle>, v0: Vec3, v1: Vec3, v2: Vec3) {
         val cv0 = validateVertex(v0)
         val cv1 = validateVertex(v1)
         val cv2 = validateVertex(v2)
@@ -193,10 +166,7 @@ internal class TriangleCollector(
     }
 }
 
-internal fun sanitizeImportedName(
-    candidate: String?,
-    fallbackFileName: String,
-): String {
+internal fun sanitizeImportedName(candidate: String?, fallbackFileName: String): String {
     val cleanedCandidate = cleanSingleLineLabel(candidate.orEmpty())
     if (cleanedCandidate.isNotBlank()) {
         return cleanedCandidate

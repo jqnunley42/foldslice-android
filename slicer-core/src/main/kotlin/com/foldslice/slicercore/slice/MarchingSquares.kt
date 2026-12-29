@@ -214,12 +214,7 @@ object MarchingSquares {
         }
     }
 
-    private fun lerpCoord(
-        c0: Double,
-        c1: Double,
-        v0: Double,
-        v1: Double,
-    ): Double {
+    private fun lerpCoord(c0: Double, c1: Double, v0: Double, v1: Double): Double {
         val denom = v1 - v0
         if (abs(denom) <= INTERP_EPS) {
             return (c0 + c1) * 0.5
@@ -228,15 +223,9 @@ object MarchingSquares {
         return c0 + (c1 - c0) * t
     }
 
-    private data class GridPt(
-        val x: Long,
-        val y: Long,
-    ) {
+    private data class GridPt(val x: Long, val y: Long) {
         companion object {
-            fun from(
-                p: Vec2,
-                scale: Double,
-            ): GridPt = GridPt((p.x * scale).roundToLong(), (p.y * scale).roundToLong())
+            fun from(p: Vec2, scale: Double): GridPt = GridPt((p.x * scale).roundToLong(), (p.y * scale).roundToLong())
         }
     }
 }

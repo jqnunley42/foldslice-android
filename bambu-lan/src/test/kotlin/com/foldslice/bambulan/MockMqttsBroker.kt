@@ -70,9 +70,7 @@ internal class MockMqttsBroker(
         }
     }
 
-    private class BrokerSessionState(
-        val output: java.io.OutputStream,
-    ) {
+    private class BrokerSessionState(val output: java.io.OutputStream) {
         var subscribedReportTopic: String? = null
         var nextServerPacketId: Int = 100
         var active: Boolean = true
@@ -98,10 +96,7 @@ internal class MockMqttsBroker(
         }
     }
 
-    private fun handlePacket(
-        state: BrokerSessionState,
-        packet: MqttPacket,
-    ) {
+    private fun handlePacket(state: BrokerSessionState, packet: MqttPacket) {
         when (packet) {
             is MqttPacket.Connect -> handleConnect(state, packet)
             is MqttPacket.Subscribe -> {
@@ -129,10 +124,7 @@ internal class MockMqttsBroker(
         }
     }
 
-    private fun handleConnect(
-        state: BrokerSessionState,
-        packet: MqttPacket.Connect,
-    ) {
+    private fun handleConnect(state: BrokerSessionState, packet: MqttPacket.Connect) {
         receivedConnect.set(packet)
         if (packet.username == "bblp" && packet.password == expectedPassword) {
             MqttCodec.writePacket(
@@ -148,10 +140,7 @@ internal class MockMqttsBroker(
         }
     }
 
-    private fun handlePublish(
-        state: BrokerSessionState,
-        packet: MqttPacket.Publish,
-    ) {
+    private fun handlePublish(state: BrokerSessionState, packet: MqttPacket.Publish) {
         val payloadText = String(packet.payload, StandardCharsets.UTF_8)
         publishedMessages.add(packet.topic to payloadText)
         if (packet.qos == 1 && packet.packetId != null) {

@@ -26,11 +26,11 @@ class PlateThumbnailRendererTest {
                 zHeightMm = 0.2,
                 layerHeightMm = 0.2,
                 segments =
-                    listOf(
-                        ToolpathSegment(140f, 140f, 0.2f, 180f, 140f, 0.2f, MoveType.OUTER_WALL, 1.0, 200.0, 1, 0),
-                        ToolpathSegment(180f, 140f, 0.2f, 180f, 180f, 0.2f, MoveType.OUTER_WALL, 1.0, 200.0, 1, 0),
-                        ToolpathSegment(120f, 120f, 0.2f, 140f, 120f, 0.2f, MoveType.TRAVEL, 0.0, 500.0, 1, 0),
-                    ),
+                listOf(
+                    ToolpathSegment(140f, 140f, 0.2f, 180f, 140f, 0.2f, MoveType.OUTER_WALL, 1.0, 200.0, 1, 0),
+                    ToolpathSegment(180f, 140f, 0.2f, 180f, 180f, 0.2f, MoveType.OUTER_WALL, 1.0, 200.0, 1, 0),
+                    ToolpathSegment(120f, 120f, 0.2f, 140f, 120f, 0.2f, MoveType.TRAVEL, 0.0, 500.0, 1, 0),
+                ),
             )
         val highLayer =
             SlicedLayer(
@@ -38,11 +38,11 @@ class PlateThumbnailRendererTest {
                 zHeightMm = 20.0,
                 layerHeightMm = 0.2,
                 segments =
-                    listOf(
-                        ToolpathSegment(140f, 180f, 20.0f, 180f, 180f, 20.0f, MoveType.TOP_BOTTOM_SKIN, 1.2, 200.0, 1, 0),
-                        ToolpathSegment(140f, 140f, 20.0f, 140f, 180f, 20.0f, MoveType.SUPPORT, 0.8, 150.0, 2, 0),
-                        ToolpathSegment(260f, 260f, 20.0f, 285f, 260f, 20.0f, MoveType.PRIME_TOWER, 1.5, 180.0, 1, 0),
-                    ),
+                listOf(
+                    ToolpathSegment(140f, 180f, 20.0f, 180f, 180f, 20.0f, MoveType.TOP_BOTTOM_SKIN, 1.2, 200.0, 1, 0),
+                    ToolpathSegment(140f, 140f, 20.0f, 140f, 180f, 20.0f, MoveType.SUPPORT, 0.8, 150.0, 2, 0),
+                    ToolpathSegment(260f, 260f, 20.0f, 285f, 260f, 20.0f, MoveType.PRIME_TOWER, 1.5, 180.0, 1, 0),
+                ),
             )
         val plate =
             SlicedPlate(
@@ -52,17 +52,17 @@ class PlateThumbnailRendererTest {
                 layers = listOf(lowLayer, highLayer),
                 gcode = "; G28\n",
                 summary =
-                    PrintSummary(
-                        estimatedTimeSeconds = 600,
-                        totalFilamentGrams = 5.0,
-                        totalFilamentMeters = 1.6,
-                        totalCostUsd = 0.1,
-                        peakNozzleTempC = 220,
-                        peakBedTempC = 55,
-                        peakChamberTempC = 0,
-                        slotUsages = emptyList(),
-                        layerCount = 2,
-                    ),
+                PrintSummary(
+                    estimatedTimeSeconds = 600,
+                    totalFilamentGrams = 5.0,
+                    totalFilamentMeters = 1.6,
+                    totalCostUsd = 0.1,
+                    peakNozzleTempC = 220,
+                    peakBedTempC = 55,
+                    peakChamberTempC = 0,
+                    slotUsages = emptyList(),
+                    layerCount = 2,
+                ),
             )
 
         val pngBytes = PlateThumbnailRenderer.renderPlateThumbnail(plate, emptyList())

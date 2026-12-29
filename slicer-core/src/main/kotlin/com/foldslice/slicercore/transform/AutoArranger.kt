@@ -75,11 +75,11 @@ object AutoArranger {
             val arranged =
                 item.obj.copy(
                     transform =
-                        item.obj.transform.copy(
-                            translationX = item.obj.transform.translationX + dx,
-                            translationY = item.obj.transform.translationY + dy,
-                            translationZ = item.obj.transform.translationZ + dz,
-                        ),
+                    item.obj.transform.copy(
+                        translationX = item.obj.transform.translationX + dx,
+                        translationY = item.obj.transform.translationY + dy,
+                        translationZ = item.obj.transform.translationZ + dz,
+                    ),
                 )
             val finalBounds = arranged.worldBounds()
             if (!finalBounds.isWithin(plateBounds, BOUNDS_TOLERANCE_MM)) {
@@ -95,12 +95,7 @@ object AutoArranger {
         return result.map { requireNotNull(it) }
     }
 
-    private fun packSkyline(
-        items: List<PackItem>,
-        binWidth: Double,
-        binDepth: Double,
-        spacingMm: Double,
-    ): List<Placement> {
+    private fun packSkyline(items: List<PackItem>, binWidth: Double, binDepth: Double, spacingMm: Double): List<Placement> {
         val skyline = mutableListOf(SkylineNode(x = 0.0, y = 0.0, width = binWidth))
         val placements = ArrayList<Placement>(items.size)
 
@@ -125,13 +120,7 @@ object AutoArranger {
         return placements
     }
 
-    private fun findBestSkylineSlot(
-        skyline: List<SkylineNode>,
-        w: Double,
-        h: Double,
-        binWidth: Double,
-        binDepth: Double,
-    ): Slot? {
+    private fun findBestSkylineSlot(skyline: List<SkylineNode>, w: Double, h: Double, binWidth: Double, binDepth: Double): Slot? {
         var best: Slot? = null
         for (i in skyline.indices) {
             val startX = skyline[i].x
@@ -148,10 +137,7 @@ object AutoArranger {
         return best
     }
 
-    private fun isBetterSlot(
-        candidate: Slot,
-        current: Slot?,
-    ): Boolean {
+    private fun isBetterSlot(candidate: Slot, current: Slot?): Boolean {
         if (current == null) {
             return true
         }
@@ -160,11 +146,7 @@ object AutoArranger {
         return strictlyLower || sameRowLeft
     }
 
-    private fun maxSkylineHeightOver(
-        skyline: List<SkylineNode>,
-        startIndex: Int,
-        endX: Double,
-    ): Double {
+    private fun maxSkylineHeightOver(skyline: List<SkylineNode>, startIndex: Int, endX: Double): Double {
         var maxY = 0.0
         var i = startIndex
         while (i < skyline.size && skyline[i].x < endX - BOUNDS_TOLERANCE_MM) {
@@ -174,12 +156,7 @@ object AutoArranger {
         return maxY
     }
 
-    private fun insertSkylineSegment(
-        skyline: MutableList<SkylineNode>,
-        startX: Double,
-        endX: Double,
-        topY: Double,
-    ) {
+    private fun insertSkylineSegment(skyline: MutableList<SkylineNode>, startX: Double, endX: Double, topY: Double) {
         val newNode = SkylineNode(x = startX, y = topY, width = (endX - startX).coerceAtLeast(0.0))
         val updated = mutableListOf<SkylineNode>()
         for (node in skyline) {
@@ -209,26 +186,11 @@ object AutoArranger {
         }
     }
 
-    private data class PackItem(
-        val originalIndex: Int,
-        val obj: PlateObject,
-        val bounds: BoundingBox3,
-    )
+    private data class PackItem(val originalIndex: Int, val obj: PlateObject, val bounds: BoundingBox3)
 
-    private data class Placement(
-        val item: PackItem,
-        val x: Double,
-        val y: Double,
-    )
+    private data class Placement(val item: PackItem, val x: Double, val y: Double)
 
-    private data class SkylineNode(
-        val x: Double,
-        val y: Double,
-        val width: Double,
-    )
+    private data class SkylineNode(val x: Double, val y: Double, val width: Double)
 
-    private data class Slot(
-        val x: Double,
-        val y: Double,
-    )
+    private data class Slot(val x: Double, val y: Double)
 }

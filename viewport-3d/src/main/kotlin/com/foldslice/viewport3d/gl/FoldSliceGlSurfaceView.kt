@@ -5,22 +5,26 @@ import android.opengl.EGL14
 import android.opengl.EGLExt
 import android.opengl.GLSurfaceView
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import com.foldslice.viewport3d.ui.ViewportGestureDetector
 import com.foldslice.viewport3d.ui.ViewportGestureListener
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
+import kotlin.math.hypot
 
 /**
  * OpenGL ES 3.0 [GLSurfaceView] configured for battery-efficient on-demand rendering
  * (`RENDERMODE_WHEN_DIRTY`), EGL context retention across foldable posture changes,
  * and a resilient MSAA-to-16-bit-depth `EGLConfigChooser`.
  */
-class FoldSliceGlSurfaceView(
-    context: Context,
-) : GLSurfaceView(context) {
+class FoldSliceGlSurfaceView(context: Context) : GLSurfaceView(context) {
     private val renderer = FoldSliceGlRenderer()
     private val gestureDetector: ViewportGestureDetector
+    private val touchSlopPx: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private var clickCandidate: Boolean = false
+    private var touchDownX: Float = 0.0f
+    private var touchDownY: Float = 0.0f
 
     private var onObjectSelected: (String?) -> Unit = {}
     private var onFacePickedForLayFlat: (objectId: String, triangleIndex: Int) -> Unit = { _, _ -> }
@@ -38,65 +42,52 @@ class FoldSliceGlSurfaceView(
             ViewportGestureDetector(
                 context = context,
                 listener =
-                    object : ViewportGestureListener {
-                        override fun onOrbit(
-                            deltaAzimuthRad: Double,
-                            deltaElevationRad: Double,
-                        ) {
-                            queueEvent {
-                                renderer.orbit(deltaAzimuthRad, deltaElevationRad)
-                                requestRender()
-                            }
+                object : ViewportGestureListener {
+                    override fun onOrbit(deltaAzimuthRad: Double, deltaElevationRad: Double) {
+                        queueEvent {
+                            renderer.orbit(deltaAzimuthRad, deltaElevationRad)
+                            requestRender()
                         }
+                    }
 
-                        override fun onZoom(scaleFactor: Double) {
-                            queueEvent {
-                                renderer.zoom(scaleFactor)
-                                requestRender()
-                            }
+                    override fun onZoom(scaleFactor: Double) {
+                        queueEvent {
+                            renderer.zoom(scaleFactor)
+                            requestRender()
                         }
+                    }
 
-                        override fun onPan(
-                            deltaScreenX: Float,
-                            deltaScreenY: Float,
-                        ) {
-                            queueEvent {
-                                renderer.pan(deltaScreenX, deltaScreenY)
-                                requestRender()
-                            }
+                    override fun onPan(deltaScreenX: Float, deltaScreenY: Float) {
+                        queueEvent {
+                            renderer.pan(deltaScreenX, deltaScreenY)
+                            requestRender()
                         }
+                    }
 
-                        override fun onDoubleTapReset() {
-                            resetCamera()
-                        }
+                    override fun onDoubleTapReset() {
+                        resetCamera()
+                    }
 
-                        override fun onSingleTap(
-                            screenX: Float,
-                            screenY: Float,
-                        ) {
-                            performClick()
-                            queueEvent {
-                                val hit = renderer.pickAtScreenPoint(screenX, screenY)
-                                val layFlatMode = renderer.isLayFlatPickMode()
-                                post {
-                                    if (layFlatMode) {
-                                        if (hit != null) {
-                                            onFacePickedForLayFlat(hit.objectId, hit.triangleIndex)
-                                        }
-                                    } else {
-                                        onObjectSelected(hit?.objectId)
+                    override fun onSingleTap(screenX: Float, screenY: Float) {
+                        queueEvent {
+                            val hit = renderer.pickAtScreenPoint(screenX, screenY)
+                            val layFlatMode = renderer.isLayFlatPickMode()
+                            post {
+                                if (layFlatMode) {
+                                    if (hit != null) {
+                                        onFacePickedForLayFlat(hit.objectId, hit.triangleIndex)
                                     }
+                                } else {
+                                    onObjectSelected(hit?.objectId)
                                 }
                             }
                         }
-                    },
+                    }
+                },
             )
     }
 
-    fun setCallbacks(
-        onObjectSelected: (String?) -> Unit,
-        onFacePickedForLayFlat: (objectId: String, triangleIndex: Int) -> Unit,
-    ) {
+    fun setCallbacks(onObjectSelected: (String?) -> Unit, onFacePickedForLayFlat: (objectId: String, triangleIndex: Int) -> Unit) {
         this.onObjectSelected = onObjectSelected
         this.onFacePickedForLayFlat = onFacePickedForLayFlat
     }
@@ -115,15 +106,35 @@ class FoldSliceGlSurfaceView(
         }
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean = gestureDetector.onTouchEvent(event)
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                clickCandidate = true
+                touchDownX = event.x
+                touchDownY = event.y
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                clickCandidate = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount > 1 || hypot(event.x - touchDownX, event.y - touchDownY) >= touchSlopPx) {
+                    clickCandidate = false
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                if (clickCandidate) {
+                    clickCandidate = false
+                    performClick()
+                }
+            }
+        }
+        return gestureDetector.onTouchEvent(event)
+    }
 
     override fun performClick(): Boolean = super.performClick()
 
     private class ResilientEglConfigChooser : EGLConfigChooser {
-        override fun chooseConfig(
-            egl: EGL10,
-            display: EGLDisplay,
-        ): EGLConfig {
+        override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
             for (spec in CONFIG_SPECS) {
                 val chosen = findMatchingConfig(egl, display, spec)
                 if (chosen != null) {
@@ -133,11 +144,7 @@ class FoldSliceGlSurfaceView(
             error("No compatible OpenGL ES 3.0 RGBA8888 EGL configuration found on this device.")
         }
 
-        private fun findMatchingConfig(
-            egl: EGL10,
-            display: EGLDisplay,
-            spec: ConfigSpec,
-        ): EGLConfig? {
+        private fun findMatchingConfig(egl: EGL10, display: EGLDisplay, spec: ConfigSpec): EGLConfig? {
             val countArray = IntArray(1)
             val attribs = spec.toAttribArray()
             if (!egl.eglChooseConfig(display, attribs, null, 0, countArray) || countArray[0] <= 0) {
@@ -166,62 +173,52 @@ class FoldSliceGlSurfaceView(
             return null
         }
 
-        private fun queryAttrib(
-            egl: EGL10,
-            display: EGLDisplay,
-            config: EGLConfig,
-            attrib: Int,
-            scratch: IntArray,
-        ): Int = if (egl.eglGetConfigAttrib(display, config, attrib, scratch)) scratch[0] else 0
+        private fun queryAttrib(egl: EGL10, display: EGLDisplay, config: EGLConfig, attrib: Int, scratch: IntArray): Int =
+            if (egl.eglGetConfigAttrib(display, config, attrib, scratch)) scratch[0] else 0
     }
 
-    private data class ConfigSpec(
-        val depthBits: Int,
-        val minSamples: Int,
-        val renderableType: Int,
-    ) {
-        fun toAttribArray(): IntArray =
-            if (minSamples > 0) {
-                intArrayOf(
-                    EGL10.EGL_RENDERABLE_TYPE,
-                    renderableType,
-                    EGL10.EGL_RED_SIZE,
-                    RGBA_CHANNEL_BITS,
-                    EGL10.EGL_GREEN_SIZE,
-                    RGBA_CHANNEL_BITS,
-                    EGL10.EGL_BLUE_SIZE,
-                    RGBA_CHANNEL_BITS,
-                    EGL10.EGL_ALPHA_SIZE,
-                    RGBA_CHANNEL_BITS,
-                    EGL10.EGL_DEPTH_SIZE,
-                    depthBits,
-                    EGL10.EGL_STENCIL_SIZE,
-                    0,
-                    EGL10.EGL_SAMPLE_BUFFERS,
-                    1,
-                    EGL10.EGL_SAMPLES,
-                    minSamples,
-                    EGL10.EGL_NONE,
-                )
-            } else {
-                intArrayOf(
-                    EGL10.EGL_RENDERABLE_TYPE,
-                    renderableType,
-                    EGL10.EGL_RED_SIZE,
-                    RGBA_CHANNEL_BITS,
-                    EGL10.EGL_GREEN_SIZE,
-                    RGBA_CHANNEL_BITS,
-                    EGL10.EGL_BLUE_SIZE,
-                    RGBA_CHANNEL_BITS,
-                    EGL10.EGL_ALPHA_SIZE,
-                    RGBA_CHANNEL_BITS,
-                    EGL10.EGL_DEPTH_SIZE,
-                    depthBits,
-                    EGL10.EGL_STENCIL_SIZE,
-                    0,
-                    EGL10.EGL_NONE,
-                )
-            }
+    private data class ConfigSpec(val depthBits: Int, val minSamples: Int, val renderableType: Int) {
+        fun toAttribArray(): IntArray = if (minSamples > 0) {
+            intArrayOf(
+                EGL10.EGL_RENDERABLE_TYPE,
+                renderableType,
+                EGL10.EGL_RED_SIZE,
+                RGBA_CHANNEL_BITS,
+                EGL10.EGL_GREEN_SIZE,
+                RGBA_CHANNEL_BITS,
+                EGL10.EGL_BLUE_SIZE,
+                RGBA_CHANNEL_BITS,
+                EGL10.EGL_ALPHA_SIZE,
+                RGBA_CHANNEL_BITS,
+                EGL10.EGL_DEPTH_SIZE,
+                depthBits,
+                EGL10.EGL_STENCIL_SIZE,
+                0,
+                EGL10.EGL_SAMPLE_BUFFERS,
+                1,
+                EGL10.EGL_SAMPLES,
+                minSamples,
+                EGL10.EGL_NONE,
+            )
+        } else {
+            intArrayOf(
+                EGL10.EGL_RENDERABLE_TYPE,
+                renderableType,
+                EGL10.EGL_RED_SIZE,
+                RGBA_CHANNEL_BITS,
+                EGL10.EGL_GREEN_SIZE,
+                RGBA_CHANNEL_BITS,
+                EGL10.EGL_BLUE_SIZE,
+                RGBA_CHANNEL_BITS,
+                EGL10.EGL_ALPHA_SIZE,
+                RGBA_CHANNEL_BITS,
+                EGL10.EGL_DEPTH_SIZE,
+                depthBits,
+                EGL10.EGL_STENCIL_SIZE,
+                0,
+                EGL10.EGL_NONE,
+            )
+        }
     }
 
     private companion object {

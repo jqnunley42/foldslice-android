@@ -26,11 +26,7 @@ private const val ASCII_LF: Int = 10
 private const val ASCII_CR: Int = 13
 
 internal class StlParser : FormatMeshParser {
-    override fun parse(
-        fileName: String,
-        input: InputStream,
-        declaredSizeBytes: Long?,
-    ): List<Mesh3D> {
+    override fun parse(fileName: String, input: InputStream, declaredSizeBytes: Long?): List<Mesh3D> {
         val buffered = BufferedInputStream(input, STL_PEEK_BYTES)
         buffered.mark(STL_PEEK_BYTES)
 
@@ -59,11 +55,7 @@ internal class StlParser : FormatMeshParser {
         }
     }
 
-    private fun parseBinaryStl(
-        fileName: String,
-        input: InputStream,
-        declaredSizeBytes: Long?,
-    ): List<Mesh3D> {
+    private fun parseBinaryStl(fileName: String, input: InputStream, declaredSizeBytes: Long?): List<Mesh3D> {
         val preamble = readExact(input, STL_PREAMBLE_BYTES, "Binary STL header is truncated.")
         val headerText = String(preamble, 0, STL_HEADER_BYTES, Charsets.US_ASCII)
         val triCountLong = readUnsignedInt32LE(preamble, STL_HEADER_BYTES)
@@ -119,10 +111,7 @@ internal class StlParser : FormatMeshParser {
         return listOf(Mesh3D(name = meshName, triangles = triangles))
     }
 
-    private fun parseAsciiStl(
-        fileName: String,
-        input: InputStream,
-    ): List<Mesh3D> {
+    private fun parseAsciiStl(fileName: String, input: InputStream): List<Mesh3D> {
         val reader = BufferedReader(InputStreamReader(input, Charsets.UTF_8))
         val context = AsciiParseContext(fileName = fileName, collector = TriangleCollector())
 
@@ -144,10 +133,7 @@ internal class StlParser : FormatMeshParser {
         return context.meshes
     }
 
-    private inner class AsciiParseContext(
-        private val fileName: String,
-        private val collector: TriangleCollector,
-    ) {
+    private inner class AsciiParseContext(private val fileName: String, private val collector: TriangleCollector) {
         val meshes = mutableListOf<Mesh3D>()
         var state: AsciiState = AsciiState.EXPECT_SOLID
             private set
@@ -167,10 +153,7 @@ internal class StlParser : FormatMeshParser {
                 }
         }
 
-        private fun handleExpectSolid(
-            line: String,
-            lower: String,
-        ): AsciiState {
+        private fun handleExpectSolid(line: String, lower: String): AsciiState {
             val validHeader =
                 lower.startsWith(SOLID_PREFIX) &&
                     (line.length == SOLID_PREFIX.length || line[SOLID_PREFIX.length].isWhitespace())
@@ -182,29 +165,22 @@ internal class StlParser : FormatMeshParser {
             return AsciiState.IN_SOLID
         }
 
-        private fun handleInSolid(
-            line: String,
-            lower: String,
-        ): AsciiState =
-            when {
-                lower.startsWith("facet") -> AsciiState.IN_FACET
-                lower.startsWith("endsolid") -> {
-                    if (currentTriangles.isNotEmpty()) {
-                        meshes +=
-                            Mesh3D(
-                                name = sanitizeImportedName(currentSolidName, fileName),
-                                triangles = currentTriangles,
-                            )
-                    }
-                    AsciiState.EXPECT_SOLID
+        private fun handleInSolid(line: String, lower: String): AsciiState = when {
+            lower.startsWith("facet") -> AsciiState.IN_FACET
+            lower.startsWith("endsolid") -> {
+                if (currentTriangles.isNotEmpty()) {
+                    meshes +=
+                        Mesh3D(
+                            name = sanitizeImportedName(currentSolidName, fileName),
+                            triangles = currentTriangles,
+                        )
                 }
-                else -> throw SlicerException.MalformedFormat("Unexpected token in ASCII STL solid: '$line'.")
+                AsciiState.EXPECT_SOLID
             }
+            else -> throw SlicerException.MalformedFormat("Unexpected token in ASCII STL solid: '$line'.")
+        }
 
-        private fun handleInFacet(
-            line: String,
-            lower: String,
-        ): AsciiState {
+        private fun handleInFacet(line: String, lower: String): AsciiState {
             if (!lower.startsWith("outer") || !lower.contains("loop")) {
                 throw SlicerException.MalformedFormat("Expected 'outer loop' in ASCII STL, got '$line'.")
             }
@@ -212,32 +188,25 @@ internal class StlParser : FormatMeshParser {
             return AsciiState.IN_LOOP
         }
 
-        private fun handleInLoop(
-            line: String,
-            lower: String,
-        ): AsciiState =
-            when {
-                lower.startsWith("vertex") -> {
-                    if (vertices.size >= 3) {
-                        throw SlicerException.MalformedFormat("ASCII STL facet contains more than 3 vertices.")
-                    }
-                    vertices += parseVertexLine(line, collector)
-                    AsciiState.IN_LOOP
+        private fun handleInLoop(line: String, lower: String): AsciiState = when {
+            lower.startsWith("vertex") -> {
+                if (vertices.size >= 3) {
+                    throw SlicerException.MalformedFormat("ASCII STL facet contains more than 3 vertices.")
                 }
-                lower == "endloop" -> {
-                    if (vertices.size != 3) {
-                        throw SlicerException.MalformedFormat("ASCII STL facet has ${vertices.size} vertices instead of 3.")
-                    }
-                    collector.addTriangle(currentTriangles, vertices[0], vertices[1], vertices[2])
-                    AsciiState.AFTER_LOOP
-                }
-                else -> throw SlicerException.MalformedFormat("Expected 'vertex' or 'endloop' in ASCII STL, got '$line'.")
+                vertices += parseVertexLine(line, collector)
+                AsciiState.IN_LOOP
             }
+            lower == "endloop" -> {
+                if (vertices.size != 3) {
+                    throw SlicerException.MalformedFormat("ASCII STL facet has ${vertices.size} vertices instead of 3.")
+                }
+                collector.addTriangle(currentTriangles, vertices[0], vertices[1], vertices[2])
+                AsciiState.AFTER_LOOP
+            }
+            else -> throw SlicerException.MalformedFormat("Expected 'vertex' or 'endloop' in ASCII STL, got '$line'.")
+        }
 
-        private fun handleAfterLoop(
-            line: String,
-            lower: String,
-        ): AsciiState {
+        private fun handleAfterLoop(line: String, lower: String): AsciiState {
             if (lower != "endfacet") {
                 throw SlicerException.MalformedFormat("Expected 'endfacet' in ASCII STL, got '$line'.")
             }
@@ -245,10 +214,7 @@ internal class StlParser : FormatMeshParser {
         }
     }
 
-    private fun parseVertexLine(
-        line: String,
-        collector: TriangleCollector,
-    ): Vec3 {
+    private fun parseVertexLine(line: String, collector: TriangleCollector): Vec3 {
         val parts = line.split(WHITESPACE_REGEX)
         if (parts.size < 4) {
             throw SlicerException.MalformedFormat("Malformed ASCII STL vertex line: '$line'.")
@@ -259,10 +225,7 @@ internal class StlParser : FormatMeshParser {
         return collector.validateVertex(x, y, z)
     }
 
-    private fun parseFiniteDouble(
-        token: String,
-        axis: String,
-    ): Double {
+    private fun parseFiniteDouble(token: String, axis: String): Double {
         val parsed =
             token.toDoubleOrNull()
                 ?: throw SlicerException.MalformedFormat("Invalid numeric $axis coordinate in STL: '$token'.")
@@ -307,20 +270,13 @@ internal class StlParser : FormatMeshParser {
         return text.contains("facet") || text.contains("endsolid")
     }
 
-    private fun readUpTo(
-        input: InputStream,
-        maxBytes: Int,
-    ): ByteArray {
+    private fun readUpTo(input: InputStream, maxBytes: Int): ByteArray {
         val buffer = ByteArray(maxBytes)
         val count = readInto(input, buffer, maxBytes)
         return if (count == maxBytes) buffer else buffer.copyOf(count)
     }
 
-    private fun readExact(
-        input: InputStream,
-        count: Int,
-        errorMessage: String,
-    ): ByteArray {
+    private fun readExact(input: InputStream, count: Int, errorMessage: String): ByteArray {
         val buffer = ByteArray(count)
         val read = readInto(input, buffer, count)
         if (read < count) {
@@ -329,11 +285,7 @@ internal class StlParser : FormatMeshParser {
         return buffer
     }
 
-    private fun readInto(
-        input: InputStream,
-        target: ByteArray,
-        expected: Int,
-    ): Int {
+    private fun readInto(input: InputStream, target: ByteArray, expected: Int): Int {
         var total = 0
         while (total < expected) {
             val n = input.read(target, total, expected - total)
@@ -345,10 +297,7 @@ internal class StlParser : FormatMeshParser {
         return total
     }
 
-    private fun readUnsignedInt32LE(
-        bytes: ByteArray,
-        offset: Int,
-    ): Long {
+    private fun readUnsignedInt32LE(bytes: ByteArray, offset: Int): Long {
         val b0 = bytes[offset].toLong() and 0xFFL
         val b1 = bytes[offset + 1].toLong() and 0xFFL
         val b2 = bytes[offset + 2].toLong() and 0xFFL

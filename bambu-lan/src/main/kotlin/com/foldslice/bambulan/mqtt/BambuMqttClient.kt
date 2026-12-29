@@ -66,112 +66,108 @@ class BambuMqttClient(
      * Subscribes to `device/{serial}/report`, issues a read-only `pushall` query, maintains
      * `PINGREQ`/`PINGRESP` keep-alive frames, and emits merged [BambuPrinterTelemetry] updates.
      */
-    fun observeTelemetry(config: BambuPrinterConfig): Flow<BambuPrinterTelemetry> =
-        flow {
-            val serial = validateSerialNumber(config.serialNumber)
-            val reportTopic = reportTopic(serial)
-            val requestTopic = requestTopic(serial)
-            val socketTracker = CancellableSocketTracker()
-            val cancelHandle = socketTracker.attachTo(currentCoroutineContext())
-            var sslSocket: SSLSocket? = null
-            var primaryError: Throwable? = null
-            try {
-                val session = openAuthenticatedSession(config, connectTimeoutMs, socketTracker)
-                sslSocket = session.socket
-                val readTimeoutMs =
-                    minOf(ioTimeoutMs.toLong(), pingIntervalMs)
-                        .coerceAtLeast(MIN_SOCKET_TIMEOUT_MS.toLong())
-                        .toInt()
-                session.socket.soTimeout = readTimeoutMs
+    fun observeTelemetry(config: BambuPrinterConfig): Flow<BambuPrinterTelemetry> = flow {
+        val serial = validateSerialNumber(config.serialNumber)
+        val reportTopic = reportTopic(serial)
+        val requestTopic = requestTopic(serial)
+        val socketTracker = CancellableSocketTracker()
+        val cancelHandle = socketTracker.attachTo(currentCoroutineContext())
+        var sslSocket: SSLSocket? = null
+        var primaryError: Throwable? = null
+        try {
+            val session = openAuthenticatedSession(config, connectTimeoutMs, socketTracker)
+            sslSocket = session.socket
+            val readTimeoutMs =
+                minOf(ioTimeoutMs.toLong(), pingIntervalMs)
+                    .coerceAtLeast(MIN_SOCKET_TIMEOUT_MS.toLong())
+                    .toInt()
+            session.socket.soTimeout = readTimeoutMs
 
-                subscribeAndRequestPushAll(session, reportTopic, requestTopic)
-                var latest = BambuPrinterTelemetry.empty(updatedAtEpochMs = clockMs())
-                var lastPingSentMs = clockMs()
-                var awaitingPingResp = false
+            subscribeAndRequestPushAll(session, reportTopic, requestTopic)
+            var latest = BambuPrinterTelemetry.empty(updatedAtEpochMs = clockMs())
+            var lastPingSentMs = clockMs()
+            var awaitingPingResp = false
 
-                while (currentCoroutineContext().isActive) {
-                    val packet =
-                        try {
-                            MqttCodec.readPacket(session.input)
-                        } catch (timeout: SocketTimeoutException) {
-                            val now = clockMs()
-                            val elapsed = now - lastPingSentMs
-                            if (awaitingPingResp && elapsed >= ioTimeoutMs.toLong()) {
-                                throw BambuLanException.TransportIoError(
-                                    "Timed out waiting for MQTT PINGRESP from ${config.host}:${config.mqttsPort}.",
-                                    timeout,
-                                )
-                            }
-                            if (!awaitingPingResp && elapsed >= pingIntervalMs) {
-                                MqttCodec.writePacket(session.output, MqttPacket.PingReq)
-                                lastPingSentMs = now
-                                awaitingPingResp = true
-                                session.socket.soTimeout = ioTimeoutMs.coerceAtLeast(MIN_SOCKET_TIMEOUT_MS)
-                            } else if (!awaitingPingResp) {
-                                val remaining =
-                                    (pingIntervalMs - elapsed)
-                                        .coerceAtLeast(MIN_SOCKET_TIMEOUT_MS.toLong())
-                                        .coerceAtMost(ioTimeoutMs.toLong())
-                                session.socket.soTimeout = remaining.toInt()
-                            }
-                            continue
+            while (currentCoroutineContext().isActive) {
+                val packet =
+                    try {
+                        MqttCodec.readPacket(session.input)
+                    } catch (timeout: SocketTimeoutException) {
+                        val now = clockMs()
+                        val elapsed = now - lastPingSentMs
+                        if (awaitingPingResp && elapsed >= ioTimeoutMs.toLong()) {
+                            throw BambuLanException.TransportIoError(
+                                "Timed out waiting for MQTT PINGRESP from ${config.host}:${config.mqttsPort}.",
+                                timeout,
+                            )
                         }
-
-                    if (packet == null) {
-                        throw BambuLanException.TransportIoError(
-                            "Printer closed MQTTS connection on ${config.host}:${config.mqttsPort}.",
-                        )
+                        if (!awaitingPingResp && elapsed >= pingIntervalMs) {
+                            MqttCodec.writePacket(session.output, MqttPacket.PingReq)
+                            lastPingSentMs = now
+                            awaitingPingResp = true
+                            session.socket.soTimeout = ioTimeoutMs.coerceAtLeast(MIN_SOCKET_TIMEOUT_MS)
+                        } else if (!awaitingPingResp) {
+                            val remaining =
+                                (pingIntervalMs - elapsed)
+                                    .coerceAtLeast(MIN_SOCKET_TIMEOUT_MS.toLong())
+                                    .coerceAtMost(ioTimeoutMs.toLong())
+                            session.socket.soTimeout = remaining.toInt()
+                        }
+                        continue
                     }
-                    when (packet) {
-                        MqttPacket.PingResp -> {
-                            awaitingPingResp = false
-                            session.socket.soTimeout = readTimeoutMs
-                        }
-                        is MqttPacket.Publish -> {
-                            handleInboundPubAck(session.output, packet)
-                            if (packet.topic == reportTopic) {
-                                val updated =
-                                    parseTelemetryUpdate(
-                                        payloadUtf8 = String(packet.payload, StandardCharsets.UTF_8),
-                                        previous = latest,
-                                        nowEpochMs = clockMs(),
-                                    )
-                                if (updated != null) {
-                                    latest = updated
-                                    emit(updated)
-                                }
+
+                if (packet == null) {
+                    throw BambuLanException.TransportIoError(
+                        "Printer closed MQTTS connection on ${config.host}:${config.mqttsPort}.",
+                    )
+                }
+                when (packet) {
+                    MqttPacket.PingResp -> {
+                        awaitingPingResp = false
+                        session.socket.soTimeout = readTimeoutMs
+                    }
+                    is MqttPacket.Publish -> {
+                        handleInboundPubAck(session.output, packet)
+                        if (packet.topic == reportTopic) {
+                            val updated =
+                                parseTelemetryUpdate(
+                                    payloadUtf8 = String(packet.payload, StandardCharsets.UTF_8),
+                                    previous = latest,
+                                    nowEpochMs = clockMs(),
+                                )
+                            if (updated != null) {
+                                latest = updated
+                                emit(updated)
                             }
                         }
-                        else -> {
-                            // Ignore unrelated control frames while observing telemetry.
-                        }
+                    }
+                    else -> {
+                        // Ignore unrelated control frames while observing telemetry.
                     }
                 }
-            } catch (cancel: CancellationException) {
-                primaryError = cancel
-                throw cancel
-            } catch (lanError: BambuLanException) {
-                primaryError = lanError
-                throw lanError
-            } catch (ioError: IOException) {
-                val mapped = mapIoOrCancel(ioError, "MQTTS telemetry stream failed for ${config.host}:${config.mqttsPort}.")
-                primaryError = mapped
-                throw mapped
-            } finally {
-                cancelHandle?.dispose()
-                closeSessionQuietly(sslSocket, primaryError)
-                socketTracker.close()
             }
-        }.flowOn(Dispatchers.IO)
+        } catch (cancel: CancellationException) {
+            primaryError = cancel
+            throw cancel
+        } catch (lanError: BambuLanException) {
+            primaryError = lanError
+            throw lanError
+        } catch (ioError: IOException) {
+            val mapped = mapIoOrCancel(ioError, "MQTTS telemetry stream failed for ${config.host}:${config.mqttsPort}.")
+            primaryError = mapped
+            throw mapped
+        } finally {
+            cancelHandle?.dispose()
+            closeSessionQuietly(sslSocket, primaryError)
+            socketTracker.close()
+        }
+    }.flowOn(Dispatchers.IO)
 
     /**
      * Performs a one-shot read-only MQTTS telemetry query (`pushall`) and returns the merged
      * [BambuPrinterTelemetry] snapshot received within [timeoutMs].
      */
-    suspend fun fetchTelemetrySnapshot(
-        config: BambuPrinterConfig,
-        timeoutMs: Long = DEFAULT_SNAPSHOT_TIMEOUT_MS,
-    ): BambuPrinterTelemetry {
+    suspend fun fetchTelemetrySnapshot(config: BambuPrinterConfig, timeoutMs: Long = DEFAULT_SNAPSHOT_TIMEOUT_MS): BambuPrinterTelemetry {
         require(timeoutMs > 0L) { "timeoutMs must be positive, got $timeoutMs." }
         val serial = validateSerialNumber(config.serialNumber)
         val reportTopic = reportTopic(serial)
@@ -318,11 +314,7 @@ class BambuMqttClient(
      * Merges a Bambu `device/{serial}/report` JSON payload into [previous], returning `null` if the
      * payload is not valid JSON or does not contain a `"print"` object.
      */
-    internal fun parseTelemetryUpdate(
-        payloadUtf8: String,
-        previous: BambuPrinterTelemetry,
-        nowEpochMs: Long,
-    ): BambuPrinterTelemetry? {
+    internal fun parseTelemetryUpdate(payloadUtf8: String, previous: BambuPrinterTelemetry, nowEpochMs: Long): BambuPrinterTelemetry? {
         val root = runCatching { json.parseToJsonElement(payloadUtf8) }.getOrNull() as? JsonObject ?: return null
         val printObj = root["print"] as? JsonObject ?: return null
 
@@ -405,11 +397,7 @@ class BambuMqttClient(
         }
     }
 
-    private fun subscribeAndRequestPushAll(
-        session: MqttSession,
-        reportTopic: String,
-        requestTopic: String,
-    ) {
+    private fun subscribeAndRequestPushAll(session: MqttSession, reportTopic: String, requestTopic: String) {
         val subscribeId = INITIAL_PACKET_ID
         MqttCodec.writePacket(
             session.output,
@@ -433,10 +421,7 @@ class BambuMqttClient(
         )
     }
 
-    private fun readUntilSubAck(
-        session: MqttSession,
-        expectedPacketId: Int,
-    ): MqttPacket.SubAck {
+    private fun readUntilSubAck(session: MqttSession, expectedPacketId: Int): MqttPacket.SubAck {
         while (true) {
             val packet =
                 MqttCodec.readPacket(session.input)
@@ -458,11 +443,7 @@ class BambuMqttClient(
         }
     }
 
-    private fun awaitPubAck(
-        session: MqttSession,
-        expectedPacketId: Int,
-        deadlineMs: Long,
-    ) {
+    private fun awaitPubAck(session: MqttSession, expectedPacketId: Int, deadlineMs: Long) {
         while (true) {
             applyRemainingTimeout(session.socket, deadlineMs, ioTimeoutMs.toLong())
             val packet =
@@ -482,20 +463,13 @@ class BambuMqttClient(
         }
     }
 
-    private fun handleInboundPubAck(
-        output: OutputStream,
-        packet: MqttPacket.Publish,
-    ) {
+    private fun handleInboundPubAck(output: OutputStream, packet: MqttPacket.Publish) {
         if (packet.qos == 1 && packet.packetId != null) {
             MqttCodec.writePacket(output, MqttPacket.PubAck(packet.packetId))
         }
     }
 
-    private fun applyRemainingTimeout(
-        socket: SSLSocket,
-        deadlineMs: Long,
-        totalTimeoutMs: Long,
-    ) {
+    private fun applyRemainingTimeout(socket: SSLSocket, deadlineMs: Long, totalTimeoutMs: Long) {
         val remainingMs = deadlineMs - clockMs()
         if (remainingMs <= 0L) {
             throw BambuLanException.TransportIoError("Timed out after ${totalTimeoutMs}ms waiting for MQTTS response.")
@@ -507,20 +481,13 @@ class BambuMqttClient(
                 .toInt()
     }
 
-    private suspend fun mapIoOrCancel(
-        ioError: IOException,
-        message: String,
-    ): Exception =
-        if (!currentCoroutineContext().isActive) {
-            CancellationException("MQTTS operation cancelled.", ioError)
-        } else {
-            BambuLanException.TransportIoError(message, ioError)
-        }
+    private suspend fun mapIoOrCancel(ioError: IOException, message: String): Exception = if (!currentCoroutineContext().isActive) {
+        CancellationException("MQTTS operation cancelled.", ioError)
+    } else {
+        BambuLanException.TransportIoError(message, ioError)
+    }
 
-    private fun closeSessionQuietly(
-        socket: SSLSocket?,
-        priorError: Throwable?,
-    ) {
+    private fun closeSessionQuietly(socket: SSLSocket?, priorError: Throwable?) {
         if (socket == null) {
             return
         }
@@ -548,11 +515,7 @@ class BambuMqttClient(
         return "$CLIENT_ID_PREFIX$suffix"
     }
 
-    private data class MqttSession(
-        val socket: SSLSocket,
-        val input: BufferedInputStream,
-        val output: OutputStream,
-    )
+    private data class MqttSession(val socket: SSLSocket, val input: BufferedInputStream, val output: OutputStream)
 
     companion object {
         const val DEFAULT_IO_TIMEOUT_MS: Int = 10_000
@@ -584,8 +547,13 @@ class BambuMqttClient(
             require(trimmed.isNotEmpty()) { "Printer serialNumber must not be blank." }
             require(
                 trimmed.none { ch ->
-                    ch == '/' || ch == '+' || ch == '#' || ch == '\r' || ch == '\n' ||
-                        ch == '\u0000' || ch.isISOControl()
+                    ch == '/' ||
+                        ch == '+' ||
+                        ch == '#' ||
+                        ch == '\r' ||
+                        ch == '\n' ||
+                        ch == '\u0000' ||
+                        ch.isISOControl()
                 },
             ) {
                 "Printer serialNumber contains forbidden MQTT topic characters."
@@ -601,32 +569,28 @@ class BambuMqttClient(
             amsMapping: List<Int>,
             bedLeveling: Boolean,
             plateNumber: Int,
-        ): String =
-            buildJsonObject {
-                putJsonObject("print") {
-                    put("sequence_id", sequenceId)
-                    put("command", "project_file")
-                    put("param", "Metadata/plate_$plateNumber.gcode")
-                    put("subtask_name", subtaskName)
-                    put("url", "ftp://$remoteFilePath")
-                    put("timelapse", false)
-                    put("bed_leveling", bedLeveling)
-                    put("flow_cali", false)
-                    put("vibration_cali", false)
-                    put("layer_inspect", false)
-                    put("use_ams", useAms)
-                    putJsonArray("ams_mapping") {
-                        for (slot in amsMapping) {
-                            add(JsonPrimitive(slot))
-                        }
+        ): String = buildJsonObject {
+            putJsonObject("print") {
+                put("sequence_id", sequenceId)
+                put("command", "project_file")
+                put("param", "Metadata/plate_$plateNumber.gcode")
+                put("subtask_name", subtaskName)
+                put("url", "ftp://$remoteFilePath")
+                put("timelapse", false)
+                put("bed_leveling", bedLeveling)
+                put("flow_cali", false)
+                put("vibration_cali", false)
+                put("layer_inspect", false)
+                put("use_ams", useAms)
+                putJsonArray("ams_mapping") {
+                    for (slot in amsMapping) {
+                        add(JsonPrimitive(slot))
                     }
                 }
-            }.toString()
+            }
+        }.toString()
 
-        internal fun normalizeRemotePath(
-            defaultUploadDirectory: String,
-            remoteFilePath: String,
-        ): String {
+        internal fun normalizeRemotePath(defaultUploadDirectory: String, remoteFilePath: String): String {
             val trimmed = remoteFilePath.trim().replace('\\', '/')
             val lastSlash = trimmed.lastIndexOf('/')
             val (dir, fileName) =
@@ -642,10 +606,7 @@ class BambuMqttClient(
             return if (dir == "/") "/$fileName" else "$dir/$fileName"
         }
 
-        private fun sanitizeSubtaskName(
-            rawSubtaskName: String,
-            normalizedRemotePath: String,
-        ): String {
+        private fun sanitizeSubtaskName(rawSubtaskName: String, normalizedRemotePath: String): String {
             val cleaned =
                 buildString(rawSubtaskName.length) {
                     for (ch in rawSubtaskName) {
@@ -677,10 +638,7 @@ class BambuMqttClient(
             return unitTrays.mapNotNull { trayElement -> parseSingleTray(amsIndex, trayElement as? JsonObject) }
         }
 
-        private fun parseSingleTray(
-            amsIndex: Int,
-            tray: JsonObject?,
-        ): AmsTrayStatus? {
+        private fun parseSingleTray(amsIndex: Int, tray: JsonObject?): AmsTrayStatus? {
             val trayIndex = tray?.intOrNull("id") ?: return null
             val filamentType = tray.stringOrNull("tray_type")?.trim().orEmpty()
             if (filamentType.isEmpty()) {

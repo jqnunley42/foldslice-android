@@ -14,30 +14,18 @@ private const val CROSS_PARALLEL_EPS: Double = 1e-12
 private const val CORNER_SHARPNESS_WEIGHT: Double = 1.5
 private const val SEAM_HASH_MASK: Long = 0x7FFF_FFFFL
 
-data class Rect2D(
-    val minX: Double,
-    val minY: Double,
-    val maxX: Double,
-    val maxY: Double,
-) {
+data class Rect2D(val minX: Double, val minY: Double, val maxX: Double, val maxY: Double) {
     val width: Double get() = (maxX - minX).coerceAtLeast(0.0)
     val height: Double get() = (maxY - minY).coerceAtLeast(0.0)
     val centerX: Double get() = (minX + maxX) * 0.5
     val centerY: Double get() = (minY + maxY) * 0.5
 
-    fun contains(
-        p: Vec2,
-        pad: Double = 0.0,
-    ): Boolean = p.x >= minX - pad && p.x <= maxX + pad && p.y >= minY - pad && p.y <= maxY + pad
+    fun contains(p: Vec2, pad: Double = 0.0): Boolean = p.x >= minX - pad && p.x <= maxX + pad && p.y >= minY - pad && p.y <= maxY + pad
 
-    fun intersects(
-        other: Rect2D,
-        pad: Double = 0.0,
-    ): Boolean =
-        maxX + pad >= other.minX &&
-            minX - pad <= other.maxX &&
-            maxY + pad >= other.minY &&
-            minY - pad <= other.maxY
+    fun intersects(other: Rect2D, pad: Double = 0.0): Boolean = maxX + pad >= other.minX &&
+        minX - pad <= other.maxX &&
+        maxY + pad >= other.minY &&
+        minY - pad <= other.maxY
 
     fun expanded(margin: Double): Rect2D = Rect2D(minX - margin, minY - margin, maxX + margin, maxY + margin)
 
@@ -46,17 +34,11 @@ data class Rect2D(
     }
 }
 
-data class Segment2D(
-    val a: Vec2,
-    val b: Vec2,
-) {
+data class Segment2D(val a: Vec2, val b: Vec2) {
     val length: Double get() = a.distanceTo(b)
 }
 
-data class PolygonRegion2D(
-    val outer: List<Vec2>,
-    val holes: List<List<Vec2>> = emptyList(),
-) {
+data class PolygonRegion2D(val outer: List<Vec2>, val holes: List<List<Vec2>> = emptyList()) {
     val bounds: Rect2D by lazy(LazyThreadSafetyMode.PUBLICATION) { Polygon2D.polygonBounds(outer) }
     val netArea: Double
         get() = Polygon2D.signedArea(outer) + holes.sumOf { Polygon2D.signedArea(it) }
@@ -79,10 +61,7 @@ object Polygon2D {
         return sum * 0.5
     }
 
-    fun ensureWinding(
-        poly: List<Vec2>,
-        ccw: Boolean,
-    ): List<Vec2> {
+    fun ensureWinding(poly: List<Vec2>, ccw: Boolean): List<Vec2> {
         val area = signedArea(poly)
         return when {
             ccw && area < 0.0 -> poly.asReversed()
@@ -109,10 +88,7 @@ object Polygon2D {
         return Rect2D(minX, minY, maxX, maxY)
     }
 
-    fun removeNearDuplicates(
-        poly: List<Vec2>,
-        epsMm: Double = NEAR_DUP_EPSILON_MM,
-    ): List<Vec2> {
+    fun removeNearDuplicates(poly: List<Vec2>, epsMm: Double = NEAR_DUP_EPSILON_MM): List<Vec2> {
         if (poly.isEmpty()) {
             return emptyList()
         }
@@ -133,10 +109,7 @@ object Polygon2D {
      * Closed-ring Ramer-Douglas-Peucker simplification splitting at the two farthest vertices
      * so start-point location does not bias output geometry.
      */
-    fun simplifyRdpClosed(
-        rawPoly: List<Vec2>,
-        toleranceMm: Double = RDP_DEFAULT_TOLERANCE_MM,
-    ): List<Vec2> {
+    fun simplifyRdpClosed(rawPoly: List<Vec2>, toleranceMm: Double = RDP_DEFAULT_TOLERANCE_MM): List<Vec2> {
         val poly = removeNearDuplicates(rawPoly)
         if (poly.size <= 3) {
             return poly
@@ -163,10 +136,7 @@ object Polygon2D {
         return if (cleaned.size >= 3) cleaned else poly
     }
 
-    fun simplifyRdpOpen(
-        points: List<Vec2>,
-        toleranceMm: Double,
-    ): List<Vec2> {
+    fun simplifyRdpOpen(points: List<Vec2>, toleranceMm: Double): List<Vec2> {
         if (points.size <= 2) {
             return points
         }
@@ -209,10 +179,7 @@ object Polygon2D {
         return result
     }
 
-    fun pointInPolygon(
-        p: Vec2,
-        poly: List<Vec2>,
-    ): Boolean {
+    fun pointInPolygon(p: Vec2, poly: List<Vec2>): Boolean {
         if (poly.size < 3) {
             return false
         }
@@ -233,10 +200,7 @@ object Polygon2D {
         return inside
     }
 
-    fun pointInRegion(
-        p: Vec2,
-        region: PolygonRegion2D,
-    ): Boolean {
+    fun pointInRegion(p: Vec2, region: PolygonRegion2D): Boolean {
         if (!region.bounds.contains(p, NEAR_DUP_EPSILON_MM)) {
             return false
         }
@@ -251,11 +215,7 @@ object Polygon2D {
         return true
     }
 
-    fun pointToSegmentDistanceSq(
-        p: Vec2,
-        a: Vec2,
-        b: Vec2,
-    ): Double {
+    fun pointToSegmentDistanceSq(p: Vec2, a: Vec2, b: Vec2): Double {
         val ab = b - a
         val lenSq = ab.lengthSquared
         if (lenSq <= ZERO_LEN_SQ_EPS) {
@@ -266,10 +226,7 @@ object Polygon2D {
         return p.distanceSquaredTo(proj)
     }
 
-    fun nearestPointOnPolygon(
-        p: Vec2,
-        poly: List<Vec2>,
-    ): Pair<Vec2, Double> {
+    fun nearestPointOnPolygon(p: Vec2, poly: List<Vec2>): Pair<Vec2, Double> {
         var bestDistSq = Double.POSITIVE_INFINITY
         var bestPoint = poly.first()
         for (i in poly.indices) {
@@ -293,15 +250,9 @@ object Polygon2D {
         return bestPoint to sqrt(bestDistSq)
     }
 
-    fun distanceToPolygonBoundary(
-        p: Vec2,
-        poly: List<Vec2>,
-    ): Double = nearestPointOnPolygon(p, poly).second
+    fun distanceToPolygonBoundary(p: Vec2, poly: List<Vec2>): Double = nearestPointOnPolygon(p, poly).second
 
-    fun signedDistanceToRegion(
-        p: Vec2,
-        region: PolygonRegion2D,
-    ): Double {
+    fun signedDistanceToRegion(p: Vec2, region: PolygonRegion2D): Double {
         var minDist = distanceToPolygonBoundary(p, region.outer)
         for (hole in region.holes) {
             minDist = minOf(minDist, distanceToPolygonBoundary(p, hole))
@@ -309,10 +260,7 @@ object Polygon2D {
         return if (pointInRegion(p, region)) -minDist else minDist
     }
 
-    fun distanceToRegionBoundary(
-        p: Vec2,
-        region: PolygonRegion2D,
-    ): Double = abs(signedDistanceToRegion(p, region))
+    fun distanceToRegionBoundary(p: Vec2, region: PolygonRegion2D): Double = abs(signedDistanceToRegion(p, region))
 
     fun hasSelfIntersection(poly: List<Vec2>): Boolean {
         val n = poly.size
@@ -336,12 +284,7 @@ object Polygon2D {
         return false
     }
 
-    fun segmentIntersectionParam(
-        a1: Vec2,
-        a2: Vec2,
-        b1: Vec2,
-        b2: Vec2,
-    ): Pair<Double, Double>? {
+    fun segmentIntersectionParam(a1: Vec2, a2: Vec2, b1: Vec2, b2: Vec2): Pair<Double, Double>? {
         val r = a2 - a1
         val s = b2 - b1
         val denom = r.cross(s)
@@ -412,12 +355,7 @@ object Polygon2D {
         return regions
     }
 
-    fun rotateSeam(
-        poly: List<Vec2>,
-        position: SeamPosition,
-        referencePoint: Vec2,
-        layerIndex: Int,
-    ): List<Vec2> {
+    fun rotateSeam(poly: List<Vec2>, position: SeamPosition, referencePoint: Vec2, layerIndex: Int): List<Vec2> {
         if (poly.size <= 1) {
             return poly
         }
@@ -461,10 +399,5 @@ object Polygon2D {
 
     private fun interiorProbePoint(poly: List<Vec2>): Vec2 = poly[0]
 
-    private data class ContourEntry(
-        val index: Int,
-        val points: List<Vec2>,
-        val absArea: Double,
-        val bounds: Rect2D,
-    )
+    private data class ContourEntry(val index: Int, val points: List<Vec2>, val absArea: Double, val bounds: Rect2D)
 }

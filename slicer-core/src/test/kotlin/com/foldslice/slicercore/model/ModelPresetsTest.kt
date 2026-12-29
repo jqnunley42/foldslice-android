@@ -250,11 +250,7 @@ class ModelPresetsTest {
         assertTrue(placed.worldBounds().isWithin(BuiltInPrinters.H2C, HotendMode.DUAL))
     }
 
-    private data class QuantizedVertex(
-        val qx: Long,
-        val qy: Long,
-        val qz: Long,
-    ) {
+    private data class QuantizedVertex(val qx: Long, val qy: Long, val qz: Long) {
         constructor(v: Vec3) : this(
             qx = (v.x * 1_000_000.0).roundToLong(),
             qy = (v.y * 1_000_000.0).roundToLong(),
@@ -262,10 +258,7 @@ class ModelPresetsTest {
         )
     }
 
-    private fun assertWatertightClosedManifold(
-        mesh: Mesh3D,
-        expectedMinVolumeMm3: Double,
-    ) {
+    private fun assertWatertightClosedManifold(mesh: Mesh3D, expectedMinVolumeMm3: Double) {
         val directedEdges = mutableMapOf<Pair<QuantizedVertex, QuantizedVertex>, Int>()
         var signedVolumeTimesSix = 0.0
 

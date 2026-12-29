@@ -10,24 +10,15 @@ import kotlin.math.hypot
  * Callbacks emitted by [ViewportGestureDetector] for camera navigation and raycast picking.
  */
 interface ViewportGestureListener {
-    fun onOrbit(
-        deltaAzimuthRad: Double,
-        deltaElevationRad: Double,
-    )
+    fun onOrbit(deltaAzimuthRad: Double, deltaElevationRad: Double)
 
     fun onZoom(scaleFactor: Double)
 
-    fun onPan(
-        deltaScreenX: Float,
-        deltaScreenY: Float,
-    )
+    fun onPan(deltaScreenX: Float, deltaScreenY: Float)
 
     fun onDoubleTapReset()
 
-    fun onSingleTap(
-        screenX: Float,
-        screenY: Float,
-    )
+    fun onSingleTap(screenX: Float, screenY: Float)
 }
 
 /**
@@ -37,10 +28,7 @@ interface ViewportGestureListener {
  * - Double-tap resets to the isometric printer-fitted camera pose.
  * - Confirmed single-tap emits exact screen coordinates for object selection or Lay Flat face picking.
  */
-class ViewportGestureDetector(
-    context: Context,
-    private val listener: ViewportGestureListener,
-) {
+class ViewportGestureDetector(context: Context, private val listener: ViewportGestureListener) {
     private val touchSlopPx: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     private var activeSinglePointerId: Int = MotionEvent.INVALID_POINTER_ID
@@ -203,10 +191,7 @@ class ViewportGestureDetector(
         prevMultiFocusY = focusY
     }
 
-    private fun captureMultiTouchAnchor(
-        event: MotionEvent,
-        excludedIndex: Int = -1,
-    ) {
+    private fun captureMultiTouchAnchor(event: MotionEvent, excludedIndex: Int = -1) {
         var firstIdx = -1
         var secondIdx = -1
         for (i in 0 until event.pointerCount) {

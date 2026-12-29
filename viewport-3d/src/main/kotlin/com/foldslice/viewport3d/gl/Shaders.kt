@@ -140,11 +140,7 @@ internal object Shaders {
         }
         """.trimIndent()
 
-    fun compileProgram(
-        label: String,
-        vertexSource: String,
-        fragmentSource: String,
-    ): Int {
+    fun compileProgram(label: String, vertexSource: String, fragmentSource: String): Int {
         val vertexShader = compileShader(label = "$label vertex", type = GLES30.GL_VERTEX_SHADER, source = vertexSource)
         val fragmentShader =
             try {
@@ -178,11 +174,7 @@ internal object Shaders {
         return program
     }
 
-    private fun compileShader(
-        label: String,
-        type: Int,
-        source: String,
-    ): Int {
+    private fun compileShader(label: String, type: Int, source: String): Int {
         val shader = GLES30.glCreateShader(type)
         if (shader == 0) {
             error("glCreateShader returned 0 for $label shader.")
@@ -201,9 +193,7 @@ internal object Shaders {
     }
 }
 
-internal class ColorProgram(
-    val programId: Int,
-) {
+internal class ColorProgram(val programId: Int) {
     val uViewProjLoc: Int = GLES30.glGetUniformLocation(programId, "uViewProj")
     val uBrightnessLoc: Int = GLES30.glGetUniformLocation(programId, "uBrightness")
     val uHighlightMixLoc: Int = GLES30.glGetUniformLocation(programId, "uHighlightMix")
@@ -216,20 +206,17 @@ internal class ColorProgram(
         const val POSITION_LOCATION: Int = 0
         const val COLOR_LOCATION: Int = 1
 
-        fun create(): ColorProgram =
-            ColorProgram(
-                Shaders.compileProgram(
-                    label = "Color",
-                    vertexSource = Shaders.COLOR_VERTEX_SHADER,
-                    fragmentSource = Shaders.COLOR_FRAGMENT_SHADER,
-                ),
-            )
+        fun create(): ColorProgram = ColorProgram(
+            Shaders.compileProgram(
+                label = "Color",
+                vertexSource = Shaders.COLOR_VERTEX_SHADER,
+                fragmentSource = Shaders.COLOR_FRAGMENT_SHADER,
+            ),
+        )
     }
 }
 
-internal class MeshProgram(
-    val programId: Int,
-) {
+internal class MeshProgram(val programId: Int) {
     val uModelLoc: Int = GLES30.glGetUniformLocation(programId, "uModel")
     val uViewProjLoc: Int = GLES30.glGetUniformLocation(programId, "uViewProj")
     val uNormalMatrixLoc: Int = GLES30.glGetUniformLocation(programId, "uNormalMatrix")
@@ -258,13 +245,12 @@ internal class MeshProgram(
         const val STRIDE_BYTES: Int = FLOATS_PER_VERTEX * BYTES_PER_FLOAT
         const val NORMAL_OFFSET_BYTES: Int = 3 * BYTES_PER_FLOAT
 
-        fun create(): MeshProgram =
-            MeshProgram(
-                Shaders.compileProgram(
-                    label = "MeshPhongOverhang",
-                    vertexSource = Shaders.MESH_VERTEX_SHADER,
-                    fragmentSource = Shaders.MESH_FRAGMENT_SHADER,
-                ),
-            )
+        fun create(): MeshProgram = MeshProgram(
+            Shaders.compileProgram(
+                label = "MeshPhongOverhang",
+                vertexSource = Shaders.MESH_VERTEX_SHADER,
+                fragmentSource = Shaders.MESH_FRAGMENT_SHADER,
+            ),
+        )
     }
 }

@@ -5,17 +5,24 @@ import com.foldslice.slicercore.model.SlicerException
 import com.foldslice.slicercore.model.SlicerLimits
 import com.foldslice.slicercore.model.Triangle
 import com.foldslice.slicercore.model.Vec3
+import org.xml.sax.Attributes
+import org.xml.sax.InputSource
+import org.xml.sax.SAXException
+import org.xml.sax.SAXNotRecognizedException
+import org.xml.sax.SAXNotSupportedException
+import org.xml.sax.XMLReader
+import org.xml.sax.ext.DefaultHandler2
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
-import javax.xml.stream.XMLInputFactory
-import javax.xml.stream.XMLStreamConstants
-import javax.xml.stream.XMLStreamException
-import javax.xml.stream.XMLStreamReader
+import javax.xml.XMLConstants
+import javax.xml.parsers.ParserConfigurationException
+import javax.xml.parsers.SAXParserFactory
 
 private const val ZIP_READ_BUFFER_BYTES: Int = 8192
 private const val ZIP_RATIO_MIN_UNCOMPRESSED_BYTES: Long = 65_536L
@@ -28,11 +35,7 @@ private const val ASCII_CONTROL_LIMIT: Int = 32
 private const val ASCII_DEL_CODE: Int = 127
 
 internal class ThreeMfMeshParser : FormatMeshParser {
-    override fun parse(
-        fileName: String,
-        input: InputStream,
-        declaredSizeBytes: Long?,
-    ): List<Mesh3D> {
+    override fun parse(fileName: String, input: InputStream, declaredSizeBytes: Long?): List<Mesh3D> {
         val modelBytesByPath = readArchiveModels(input)
         val rootPath =
             modelBytesByPath.keys.firstOrNull { it.equals(ROOT_MODEL_PATH, ignoreCase = true) }
@@ -163,12 +166,7 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         )
     }
 
-    private fun checkCompressionRatio(
-        entry: ZipEntry,
-        entryName: String,
-        entryUncompressed: Long,
-        compressedReadDelta: Long,
-    ) {
+    private fun checkCompressionRatio(entry: ZipEntry, entryName: String, entryUncompressed: Long, compressedReadDelta: Long) {
         if (entryUncompressed <= ZIP_RATIO_MIN_UNCOMPRESSED_BYTES) {
             return
         }
@@ -184,35 +182,28 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         }
     }
 
-    private fun parseModelDocument(
-        path: String,
-        xmlBytes: ByteArray,
-    ): ModelDocument {
-        val factory = createSecureXmlInputFactory()
+    private fun parseModelDocument(path: String, xmlBytes: ByteArray): ModelDocument {
         val builder = ModelXmlBuilder(path = path)
-        var reader: XMLStreamReader? = null
         try {
-            reader = factory.createXMLStreamReader(ByteArrayInputStream(xmlBytes))
-            while (reader.hasNext()) {
-                when (reader.next()) {
-                    XMLStreamConstants.DTD -> {
-                        throw SlicerException.MalformedFormat("XML DTD declarations are forbidden in 3MF entry '$path'.")
-                    }
-                    XMLStreamConstants.START_ELEMENT -> builder.onStartElement(reader)
-                    XMLStreamConstants.END_ELEMENT -> builder.onEndElement(reader.localName)
-                }
+            val (reader, strictDtdGuardInstalled) = createSecureXmlReader(builder)
+            if (!strictDtdGuardInstalled && containsForbiddenDtdToken(xmlBytes)) {
+                throw SlicerException.MalformedFormat("XML DTD/ENTITY declarations are forbidden in 3MF entry '$path'.")
             }
-        } catch (ex: XMLStreamException) {
+            reader.contentHandler = builder
+            reader.errorHandler = builder
+            reader.entityResolver = builder
+            reader.parse(InputSource(ByteArrayInputStream(xmlBytes)))
+        } catch (ex: SAXException) {
             throw SlicerException.MalformedFormat("Invalid or unsafe XML in 3MF entry '$path': ${ex.message}", ex)
-        } finally {
-            reader?.close()
+        } catch (ex: ParserConfigurationException) {
+            throw SlicerException.MalformedFormat("Unable to configure secure XML parser for 3MF entry '$path': ${ex.message}", ex)
+        } catch (ex: IOException) {
+            throw SlicerException.MalformedFormat("Unable to read XML in 3MF entry '$path': ${ex.message}", ex)
         }
         return builder.build()
     }
 
-    private inner class ModelXmlBuilder(
-        private val path: String,
-    ) {
+    private inner class ModelXmlBuilder(private val path: String) : DefaultHandler2() {
         private val objects = linkedMapOf<String, ModelObject>()
         private val buildItems = mutableListOf<BuildItem>()
         private var unitScale = 1.0
@@ -226,23 +217,40 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         private var inTriangles = false
         private var inComponents = false
 
-        fun onStartElement(reader: XMLStreamReader) {
-            when (reader.localName) {
-                "model" -> unitScale = unitToMillimeters(reader.getAttributeValue(null, "unit"))
-                "object" -> startObject(reader)
+        override fun startDTD(name: String?, publicId: String?, systemId: String?): Unit =
+            throw SAXException("XML DTD declarations are forbidden in 3MF entry '$path'.")
+
+        override fun skippedEntity(name: String?): Unit =
+            throw SAXException("XML entity reference '$name' is forbidden in 3MF entry '$path'.")
+
+        override fun resolveEntity(publicId: String?, systemId: String?): InputSource =
+            throw SAXException("XML external entities are forbidden in 3MF entry '$path' (publicId=$publicId, systemId=$systemId).")
+
+        override fun resolveEntity(name: String?, publicId: String?, baseURI: String?, systemId: String?): InputSource =
+            throw SAXException("XML external entities are forbidden in 3MF entry '$path'.")
+
+        override fun startElement(uri: String?, localName: String?, qName: String?, attributes: Attributes) {
+            val resolvedName = localName.orEmpty().ifEmpty { qName.orEmpty().substringAfter(':') }
+            when (resolvedName) {
+                "model" -> unitScale = unitToMillimeters(attrValue(attributes, "unit"))
+                "object" -> startObject(attributes)
                 "vertices" -> inVertices = true
                 "triangles" -> inTriangles = true
                 "components" -> inComponents = true
                 "build" -> inBuild = true
-                "vertex" -> if (inVertices && currentObjectId != null) currentVertices += readVertex(reader, unitScale, path)
-                "triangle" -> if (inTriangles && currentObjectId != null) currentFaces += readTriangleIndices(reader, path)
-                "component" -> if (inComponents && currentObjectId != null) currentComponents += readComponentRef(reader, path, unitScale)
-                "item" -> if (inBuild) readBuildItem(reader)
+                "vertex" -> if (inVertices && currentObjectId != null) currentVertices += readVertex(attributes, unitScale, path)
+                "triangle" -> if (inTriangles && currentObjectId != null) currentFaces += readTriangleIndices(attributes, path)
+                "component" ->
+                    if (inComponents && currentObjectId != null) {
+                        currentComponents += readComponentRef(attributes, path, unitScale)
+                    }
+                "item" -> if (inBuild) readBuildItem(attributes)
             }
         }
 
-        fun onEndElement(localName: String) {
-            when (localName) {
+        override fun endElement(uri: String?, localName: String?, qName: String?) {
+            val resolvedName = localName.orEmpty().ifEmpty { qName.orEmpty().substringAfter(':') }
+            when (resolvedName) {
                 "vertices" -> inVertices = false
                 "triangles" -> inTriangles = false
                 "components" -> inComponents = false
@@ -253,18 +261,18 @@ internal class ThreeMfMeshParser : FormatMeshParser {
 
         fun build(): ModelDocument = ModelDocument(objects = objects, buildItems = buildItems)
 
-        private fun startObject(reader: XMLStreamReader) {
-            currentObjectId = reader.getAttributeValue(null, "id")
-            currentObjectName = reader.getAttributeValue(null, "name")
+        private fun startObject(attributes: Attributes) {
+            currentObjectId = attrValue(attributes, "id")
+            currentObjectName = attrValue(attributes, "name")
             currentVertices = mutableListOf()
             currentFaces = mutableListOf()
             currentComponents = mutableListOf()
         }
 
-        private fun readBuildItem(reader: XMLStreamReader) {
-            val objectId = reader.getAttributeValue(null, "objectid")
+        private fun readBuildItem(attributes: Attributes) {
+            val objectId = attrValue(attributes, "objectid")
             if (!objectId.isNullOrBlank()) {
-                val transform = parseAffineTransform(reader.getAttributeValue(null, "transform"), unitScale)
+                val transform = parseAffineTransform(attrValue(attributes, "transform"), unitScale)
                 buildItems += BuildItem(objectId = objectId, transform = transform)
             }
         }
@@ -286,41 +294,30 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         }
     }
 
-    private fun readVertex(
-        reader: XMLStreamReader,
-        unitScale: Double,
-        path: String,
-    ): Vec3 {
-        val x = parseRequiredDouble(reader, "x", path) * unitScale
-        val y = parseRequiredDouble(reader, "y", path) * unitScale
-        val z = parseRequiredDouble(reader, "z", path) * unitScale
+    private fun readVertex(attributes: Attributes, unitScale: Double, path: String): Vec3 {
+        val x = parseRequiredDouble(attributes, "x", path) * unitScale
+        val y = parseRequiredDouble(attributes, "y", path) * unitScale
+        val z = parseRequiredDouble(attributes, "z", path) * unitScale
         if (!x.isFinite() || !y.isFinite() || !z.isFinite()) {
             throw SlicerException.InvalidGeometry("Non-finite vertex coordinate in 3MF '$path'.")
         }
         return Vec3(x, y, z)
     }
 
-    private fun readTriangleIndices(
-        reader: XMLStreamReader,
-        path: String,
-    ): IntArray {
-        val v1 = parseRequiredInt(reader, "v1", path)
-        val v2 = parseRequiredInt(reader, "v2", path)
-        val v3 = parseRequiredInt(reader, "v3", path)
+    private fun readTriangleIndices(attributes: Attributes, path: String): IntArray {
+        val v1 = parseRequiredInt(attributes, "v1", path)
+        val v2 = parseRequiredInt(attributes, "v2", path)
+        val v3 = parseRequiredInt(attributes, "v3", path)
         return intArrayOf(v1, v2, v3)
     }
 
-    private fun readComponentRef(
-        reader: XMLStreamReader,
-        currentModelPath: String,
-        unitScale: Double,
-    ): ComponentRef {
+    private fun readComponentRef(attributes: Attributes, currentModelPath: String, unitScale: Double): ComponentRef {
         val objectId =
-            reader.getAttributeValue(null, "objectid")
+            attrValue(attributes, "objectid")
                 ?: throw SlicerException.MalformedFormat("3MF <component> missing objectid in '$currentModelPath'.")
-        val rawPath = getNamespacedAttribute(reader, "path")
+        val rawPath = getNamespacedAttribute(attributes, "path")
         val resolvedPath = rawPath?.let { resolveArchiveReference(it) }
-        val transform = parseAffineTransform(reader.getAttributeValue(null, "transform"), unitScale)
+        val transform = parseAffineTransform(attrValue(attributes, "transform"), unitScale)
         return ComponentRef(
             objectId = objectId,
             targetModelKey = resolvedPath?.lowercase(Locale.ROOT),
@@ -388,10 +385,7 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         }
     }
 
-    private fun parseAffineTransform(
-        raw: String?,
-        unitScale: Double = 1.0,
-    ): Affine3D {
+    private fun parseAffineTransform(raw: String?, unitScale: Double = 1.0): Affine3D {
         if (raw.isNullOrBlank()) {
             return Affine3D.IDENTITY
         }
@@ -412,65 +406,99 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         return Affine3D(values)
     }
 
-    private fun unitToMillimeters(rawUnit: String?): Double =
-        when (rawUnit?.trim()?.lowercase(Locale.ROOT).orEmpty()) {
-            "", "millimeter", "millimeters", "mm" -> 1.0
-            "centimeter", "centimeters", "cm" -> MM_PER_CM
-            "inch", "inches", "in" -> MM_PER_INCH
-            "meter", "meters", "m" -> MM_PER_METER
-            "micron", "microns" -> MM_PER_MICRON
-            "foot", "feet", "ft" -> MM_PER_FOOT
-            else -> throw SlicerException.MalformedFormat("Unsupported 3MF unit: '$rawUnit'.")
-        }
+    private fun unitToMillimeters(rawUnit: String?): Double = when (rawUnit?.trim()?.lowercase(Locale.ROOT).orEmpty()) {
+        "", "millimeter", "millimeters", "mm" -> 1.0
+        "centimeter", "centimeters", "cm" -> MM_PER_CM
+        "inch", "inches", "in" -> MM_PER_INCH
+        "meter", "meters", "m" -> MM_PER_METER
+        "micron", "microns" -> MM_PER_MICRON
+        "foot", "feet", "ft" -> MM_PER_FOOT
+        else -> throw SlicerException.MalformedFormat("Unsupported 3MF unit: '$rawUnit'.")
+    }
 
-    private fun parseRequiredDouble(
-        reader: XMLStreamReader,
-        attr: String,
-        path: String,
-    ): Double {
+    private fun attrValue(attributes: Attributes, name: String): String? = attributes.getValue("", name) ?: attributes.getValue(name)
+
+    private fun parseRequiredDouble(attributes: Attributes, attr: String, path: String): Double {
         val raw =
-            reader.getAttributeValue(null, attr)
+            attrValue(attributes, attr)
                 ?: throw SlicerException.MalformedFormat("Missing attribute '$attr' in 3MF '$path'.")
         return raw.toDoubleOrNull()
             ?: throw SlicerException.MalformedFormat("Invalid numeric attribute '$attr=$raw' in 3MF '$path'.")
     }
 
-    private fun parseRequiredInt(
-        reader: XMLStreamReader,
-        attr: String,
-        path: String,
-    ): Int {
+    private fun parseRequiredInt(attributes: Attributes, attr: String, path: String): Int {
         val raw =
-            reader.getAttributeValue(null, attr)
+            attrValue(attributes, attr)
                 ?: throw SlicerException.MalformedFormat("Missing attribute '$attr' in 3MF '$path'.")
         return raw.toIntOrNull()
             ?: throw SlicerException.MalformedFormat("Invalid integer attribute '$attr=$raw' in 3MF '$path'.")
     }
 
-    private fun getNamespacedAttribute(
-        reader: XMLStreamReader,
-        localName: String,
-    ): String? {
-        for (i in 0 until reader.attributeCount) {
-            if (reader.getAttributeLocalName(i) == localName) {
-                return reader.getAttributeValue(i)
+    private fun getNamespacedAttribute(attributes: Attributes, localName: String): String? {
+        for (i in 0 until attributes.length) {
+            val attrLocal = attributes.getLocalName(i)
+            val attrQName = attributes.getQName(i)
+            if (attrLocal == localName || attrQName.substringAfter(':') == localName) {
+                return attributes.getValue(i)
             }
         }
         return null
     }
 
-    private fun createSecureXmlInputFactory(): XMLInputFactory =
-        XMLInputFactory.newInstance().apply {
-            setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false)
-            setProperty(XMLInputFactory.SUPPORT_DTD, false)
-            setProperty(XMLInputFactory.IS_NAMESPACE_AWARE, true)
-            setProperty(XMLInputFactory.IS_REPLACING_ENTITY_REFERENCES, false)
-            setProperty(XMLInputFactory.IS_COALESCING, false)
-        }
+    private fun createSecureXmlReader(lexicalHandler: DefaultHandler2): Pair<XMLReader, Boolean> {
+        val factory = SAXParserFactory.newInstance()
+        factory.isNamespaceAware = true
+        factory.isValidating = false
+        tryDisableXInclude(factory)
+        trySetFeature(factory, XMLConstants.FEATURE_SECURE_PROCESSING, true)
+        val disallowDoctype = trySetFeature(factory, FEATURE_DISALLOW_DOCTYPE, true)
+        trySetFeature(factory, FEATURE_EXTERNAL_GENERAL_ENTITIES, false)
+        trySetFeature(factory, FEATURE_EXTERNAL_PARAMETER_ENTITIES, false)
+        trySetFeature(factory, FEATURE_LOAD_EXTERNAL_DTD, false)
+        trySetFeature(factory, FEATURE_RESOLVE_DTD_URIS, false)
+        val reader = factory.newSAXParser().xmlReader
+        val lexicalGuard = trySetProperty(reader, PROPERTY_LEXICAL_HANDLER, lexicalHandler)
+        return reader to (disallowDoctype || lexicalGuard)
+    }
 
-    private class CountingStream(
-        delegate: InputStream,
-    ) : FilterInputStream(delegate) {
+    private fun tryDisableXInclude(factory: SAXParserFactory): Boolean = try {
+        factory.isXIncludeAware = false
+        true
+    } catch (_: UnsupportedOperationException) {
+        false
+    }
+
+    private fun trySetFeature(factory: SAXParserFactory, name: String, value: Boolean): Boolean = try {
+        factory.setFeature(name, value)
+        true
+    } catch (_: SAXNotRecognizedException) {
+        false
+    } catch (_: SAXNotSupportedException) {
+        false
+    } catch (_: ParserConfigurationException) {
+        false
+    }
+
+    private fun trySetProperty(reader: XMLReader, name: String, value: Any): Boolean = try {
+        reader.setProperty(name, value)
+        true
+    } catch (_: SAXNotRecognizedException) {
+        false
+    } catch (_: SAXNotSupportedException) {
+        false
+    }
+
+    private fun containsForbiddenDtdToken(xmlBytes: ByteArray): Boolean {
+        val charset =
+            when {
+                xmlBytes.size >= 2 && xmlBytes[0] == UTF16_BE_BOM_0 && xmlBytes[1] == UTF16_BE_BOM_1 -> Charsets.UTF_16BE
+                xmlBytes.size >= 2 && xmlBytes[0] == UTF16_LE_BOM_0 && xmlBytes[1] == UTF16_LE_BOM_1 -> Charsets.UTF_16LE
+                else -> Charsets.UTF_8
+            }
+        return FORBIDDEN_DTD_REGEX.containsMatchIn(xmlBytes.toString(charset))
+    }
+
+    private class CountingStream(delegate: InputStream) : FilterInputStream(delegate) {
         var bytesRead: Long = 0L
             private set
 
@@ -482,11 +510,7 @@ internal class ThreeMfMeshParser : FormatMeshParser {
             return next
         }
 
-        override fun read(
-            b: ByteArray,
-            off: Int,
-            len: Int,
-        ): Int {
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
             val count = super.read(b, off, len)
             if (count > 0) {
                 bytesRead += count.toLong()
@@ -503,15 +527,9 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         }
     }
 
-    private data class EntryReadResult(
-        val totalUncompressed: Long,
-        val modelBytes: ByteArray?,
-    )
+    private data class EntryReadResult(val totalUncompressed: Long, val modelBytes: ByteArray?)
 
-    private data class ModelDocument(
-        val objects: Map<String, ModelObject>,
-        val buildItems: List<BuildItem>,
-    )
+    private data class ModelDocument(val objects: Map<String, ModelObject>, val buildItems: List<BuildItem>)
 
     private data class ModelObject(
         val id: String,
@@ -521,29 +539,19 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         val components: List<ComponentRef>,
     )
 
-    private data class ComponentRef(
-        val objectId: String,
-        val targetModelKey: String?,
-        val transform: Affine3D,
-    )
+    private data class ComponentRef(val objectId: String, val targetModelKey: String?, val transform: Affine3D)
 
-    private data class BuildItem(
-        val objectId: String,
-        val transform: Affine3D,
-    )
+    private data class BuildItem(val objectId: String, val transform: Affine3D)
 
     /**
      * 3MF row-vector 3x4 affine matrix (`[x y z 1] * M`).
      */
-    private class Affine3D(
-        private val m: DoubleArray,
-    ) {
-        fun applyTo(p: Vec3): Vec3 =
-            Vec3(
-                x = p.x * m[0] + p.y * m[3] + p.z * m[6] + m[AFFINE_TX_INDEX],
-                y = p.x * m[1] + p.y * m[4] + p.z * m[7] + m[AFFINE_TY_INDEX],
-                z = p.x * m[2] + p.y * m[5] + p.z * m[8] + m[AFFINE_TZ_INDEX],
-            )
+    private class Affine3D(private val m: DoubleArray) {
+        fun applyTo(p: Vec3): Vec3 = Vec3(
+            x = p.x * m[0] + p.y * m[3] + p.z * m[6] + m[AFFINE_TX_INDEX],
+            y = p.x * m[1] + p.y * m[4] + p.z * m[7] + m[AFFINE_TY_INDEX],
+            z = p.x * m[2] + p.y * m[5] + p.z * m[8] + m[AFFINE_TZ_INDEX],
+        )
 
         fun composeWithParent(parent: Affine3D): Affine3D {
             val a = m
@@ -608,6 +616,17 @@ internal class ThreeMfMeshParser : FormatMeshParser {
         private const val MM_PER_METER: Double = 1000.0
         private const val MM_PER_MICRON: Double = 0.001
         private const val MM_PER_FOOT: Double = 304.8
+        private const val FEATURE_DISALLOW_DOCTYPE: String = "http://apache.org/xml/features/disallow-doctype-decl"
+        private const val FEATURE_EXTERNAL_GENERAL_ENTITIES: String = "http://xml.org/sax/features/external-general-entities"
+        private const val FEATURE_EXTERNAL_PARAMETER_ENTITIES: String = "http://xml.org/sax/features/external-parameter-entities"
+        private const val FEATURE_LOAD_EXTERNAL_DTD: String = "http://apache.org/xml/features/nonvalidating/load-external-dtd"
+        private const val FEATURE_RESOLVE_DTD_URIS: String = "http://xml.org/sax/features/resolve-dtd-uris"
+        private const val PROPERTY_LEXICAL_HANDLER: String = "http://xml.org/sax/properties/lexical-handler"
+        private const val UTF16_BE_BOM_0: Byte = 0xFE.toByte()
+        private const val UTF16_BE_BOM_1: Byte = 0xFF.toByte()
+        private const val UTF16_LE_BOM_0: Byte = 0xFF.toByte()
+        private const val UTF16_LE_BOM_1: Byte = 0xFE.toByte()
+        private val FORBIDDEN_DTD_REGEX = Regex("""<!\s*(DOCTYPE|ENTITY)\b""", RegexOption.IGNORE_CASE)
 
         internal fun validateZipEntryPath(entryName: String): String {
             val hasForbiddenChars =

@@ -61,10 +61,7 @@ class OrbitCamera(
      * Applies a spherical turntable orbit delta, wrapping azimuth to `[-PI, PI]`
      * and clamping elevation strictly to `[5 deg .. 88 deg]`.
      */
-    fun orbit(
-        deltaAzimuthRad: Double,
-        deltaElevationRad: Double,
-    ) {
+    fun orbit(deltaAzimuthRad: Double, deltaElevationRad: Double) {
         if (!deltaAzimuthRad.isFinite() || !deltaElevationRad.isFinite()) {
             return
         }
@@ -88,12 +85,7 @@ class OrbitCamera(
      * Translates [target] across the `XY` build-plate plane (`Z` preserved) in proportion to
      * screen-space drag deltas and current camera distance.
      */
-    fun panOnPlate(
-        deltaScreenX: Float,
-        deltaScreenY: Float,
-        viewportWidth: Int,
-        viewportHeight: Int,
-    ) {
+    fun panOnPlate(deltaScreenX: Float, deltaScreenY: Float, viewportWidth: Int, viewportHeight: Int) {
         if (viewportWidth <= 0 || viewportHeight <= 0) {
             return
         }
@@ -170,11 +162,10 @@ class OrbitCamera(
         )
     }
 
-    fun viewProjectionMatrix(aspectRatio: Float): FloatArray =
-        Mat4.multiply(
-            lhs = projectionMatrix(aspectRatio),
-            rhs = viewMatrix(),
-        )
+    fun viewProjectionMatrix(aspectRatio: Float): FloatArray = Mat4.multiply(
+        lhs = projectionMatrix(aspectRatio),
+        rhs = viewMatrix(),
+    )
 
     private fun wrapAngleRad(angleRad: Double): Double {
         var wrapped = angleRad % TWO_PI

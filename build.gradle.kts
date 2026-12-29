@@ -14,6 +14,13 @@ plugins {
 }
 
 val ktlintVersion = libs.versions.ktlint.get()
+val ktlintEditorConfigOverrides =
+    mapOf(
+        "indent_size" to "4",
+        "continuation_indent_size" to "4",
+        "max_line_length" to "140",
+        "ktlint_function_naming_ignore_when_annotated_with" to "Composable",
+    )
 
 allprojects {
     val isolated = providers.gradleProperty("isolatedBuildSuffix").orNull
@@ -27,11 +34,15 @@ spotless {
         target("buildSrc/src/**/*.kt")
         targetExclude("**/build/**", "**/build-*/**")
         ktlint(ktlintVersion)
+            .setEditorConfigPath(rootProject.file(".editorconfig"))
+            .editorConfigOverride(ktlintEditorConfigOverrides)
     }
     kotlinGradle {
         target("*.kts", "buildSrc/*.kts")
         targetExclude("**/build/**", "**/build-*/**")
         ktlint(ktlintVersion)
+            .setEditorConfigPath(rootProject.file(".editorconfig"))
+            .editorConfigOverride(ktlintEditorConfigOverrides)
     }
 }
 
@@ -44,11 +55,15 @@ subprojects {
             target("src/**/*.kt")
             targetExclude("build/**", "build-*/**")
             ktlint(ktlintVersion)
+                .setEditorConfigPath(rootProject.file(".editorconfig"))
+                .editorConfigOverride(ktlintEditorConfigOverrides)
         }
         kotlinGradle {
             target("*.kts")
             targetExclude("build/**", "build-*/**")
             ktlint(ktlintVersion)
+                .setEditorConfigPath(rootProject.file(".editorconfig"))
+                .editorConfigOverride(ktlintEditorConfigOverrides)
         }
     }
 

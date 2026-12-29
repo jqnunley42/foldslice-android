@@ -39,11 +39,7 @@ internal object TestTlsCertificates {
         }
     }
 
-    data class GeneratedTlsIdentity(
-        val certificate: X509Certificate,
-        val info: ServerCertificateInfo,
-        val sslContext: SSLContext,
-    ) {
+    data class GeneratedTlsIdentity(val certificate: X509Certificate, val info: ServerCertificateInfo, val sslContext: SSLContext) {
         fun openLoopbackServerSocket(): SSLServerSocket {
             val serverSocket =
                 sslContext.serverSocketFactory.createServerSocket(

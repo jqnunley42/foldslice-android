@@ -3,10 +3,7 @@ package com.foldslice.slicercore.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class SlicingProgress(
-    val fraction: Float,
-    val stage: String,
-)
+data class SlicingProgress(val fraction: Float, val stage: String)
 
 interface SlicingEngine {
     fun slice(

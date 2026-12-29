@@ -5,9 +5,7 @@ import kotlinx.serialization.Serializable
 private val STANDARD_BAMBU_NOZZLES_MM: List<Double> = listOf(0.2, 0.4, 0.6, 0.8)
 
 @Serializable
-enum class HotendMode(
-    val displayName: String,
-) {
+enum class HotendMode(val displayName: String) {
     SINGLE("Single Nozzle"),
     LEFT("Left Nozzle"),
     RIGHT("Right Nozzle"),
@@ -15,9 +13,7 @@ enum class HotendMode(
 }
 
 @Serializable
-enum class PlateType(
-    val displayName: String,
-) {
+enum class PlateType(val displayName: String) {
     TEXTURED_PEI("Textured PEI Plate"),
     SMOOTH_PEI("Smooth PEI Plate"),
     ENGINEERING_PLATE("Engineering Plate"),

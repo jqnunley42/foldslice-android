@@ -5,10 +5,7 @@ import kotlinx.serialization.Serializable
 private const val STANDARD_FILAMENT_DIAMETER_MM: Double = 1.75
 
 @Serializable
-enum class AmsUnitType(
-    val displayName: String,
-    val slotCapacity: Int,
-) {
+enum class AmsUnitType(val displayName: String, val slotCapacity: Int) {
     AMS_2_PRO("AMS 2 Pro", 4),
     AMS_HT("AMS HT", 1),
 }
@@ -50,11 +47,10 @@ data class FilamentPreset(
     val requiresHardenedNozzle: Boolean,
     val filamentDiameterMm: Double = STANDARD_FILAMENT_DIAMETER_MM,
 ) {
-    fun bedTempForPlate(plateType: PlateType): Int =
-        bedTempByPlateC[plateType]
-            ?: bedTempByPlateC[PlateType.TEXTURED_PEI]
-            ?: bedTempByPlateC.values.firstOrNull()
-            ?: 60
+    fun bedTempForPlate(plateType: PlateType): Int = bedTempByPlateC[plateType]
+        ?: bedTempByPlateC[PlateType.TEXTURED_PEI]
+        ?: bedTempByPlateC.values.firstOrNull()
+        ?: 60
 }
 
 object BuiltInFilaments {
@@ -69,11 +65,11 @@ object BuiltInFilaments {
             nozzleTempFirstLayerC = 220,
             nozzleTempOtherLayersC = 220,
             bedTempByPlateC =
-                mapOf(
-                    PlateType.TEXTURED_PEI to 55,
-                    PlateType.SMOOTH_PEI to 55,
-                    PlateType.ENGINEERING_PLATE to 45,
-                ),
+            mapOf(
+                PlateType.TEXTURED_PEI to 55,
+                PlateType.SMOOTH_PEI to 55,
+                PlateType.ENGINEERING_PLATE to 45,
+            ),
             targetChamberTempC = 0,
             fanMinPercent = 100,
             fanMaxPercent = 100,
@@ -98,11 +94,11 @@ object BuiltInFilaments {
             nozzleTempFirstLayerC = 235,
             nozzleTempOtherLayersC = 240,
             bedTempByPlateC =
-                mapOf(
-                    PlateType.TEXTURED_PEI to 70,
-                    PlateType.SMOOTH_PEI to 70,
-                    PlateType.ENGINEERING_PLATE to 70,
-                ),
+            mapOf(
+                PlateType.TEXTURED_PEI to 70,
+                PlateType.SMOOTH_PEI to 70,
+                PlateType.ENGINEERING_PLATE to 70,
+            ),
             targetChamberTempC = 0,
             fanMinPercent = 30,
             fanMaxPercent = 60,
@@ -127,11 +123,11 @@ object BuiltInFilaments {
             nozzleTempFirstLayerC = 255,
             nozzleTempOtherLayersC = 255,
             bedTempByPlateC =
-                mapOf(
-                    PlateType.TEXTURED_PEI to 70,
-                    PlateType.SMOOTH_PEI to 70,
-                    PlateType.ENGINEERING_PLATE to 70,
-                ),
+            mapOf(
+                PlateType.TEXTURED_PEI to 70,
+                PlateType.SMOOTH_PEI to 70,
+                PlateType.ENGINEERING_PLATE to 70,
+            ),
             targetChamberTempC = 0,
             fanMinPercent = 20,
             fanMaxPercent = 50,
@@ -156,11 +152,11 @@ object BuiltInFilaments {
             nozzleTempFirstLayerC = 260,
             nozzleTempOtherLayersC = 260,
             bedTempByPlateC =
-                mapOf(
-                    PlateType.TEXTURED_PEI to 95,
-                    PlateType.SMOOTH_PEI to 95,
-                    PlateType.ENGINEERING_PLATE to 100,
-                ),
+            mapOf(
+                PlateType.TEXTURED_PEI to 95,
+                PlateType.SMOOTH_PEI to 95,
+                PlateType.ENGINEERING_PLATE to 100,
+            ),
             targetChamberTempC = 60,
             fanMinPercent = 10,
             fanMaxPercent = 30,
@@ -185,11 +181,11 @@ object BuiltInFilaments {
             nozzleTempFirstLayerC = 260,
             nozzleTempOtherLayersC = 260,
             bedTempByPlateC =
-                mapOf(
-                    PlateType.TEXTURED_PEI to 90,
-                    PlateType.SMOOTH_PEI to 90,
-                    PlateType.ENGINEERING_PLATE to 95,
-                ),
+            mapOf(
+                PlateType.TEXTURED_PEI to 90,
+                PlateType.SMOOTH_PEI to 90,
+                PlateType.ENGINEERING_PLATE to 95,
+            ),
             targetChamberTempC = 60,
             fanMinPercent = 10,
             fanMaxPercent = 40,
@@ -214,11 +210,11 @@ object BuiltInFilaments {
             nozzleTempFirstLayerC = 285,
             nozzleTempOtherLayersC = 290,
             bedTempByPlateC =
-                mapOf(
-                    PlateType.TEXTURED_PEI to 100,
-                    PlateType.SMOOTH_PEI to 100,
-                    PlateType.ENGINEERING_PLATE to 100,
-                ),
+            mapOf(
+                PlateType.TEXTURED_PEI to 100,
+                PlateType.SMOOTH_PEI to 100,
+                PlateType.ENGINEERING_PLATE to 100,
+            ),
             targetChamberTempC = 60,
             fanMinPercent = 0,
             fanMaxPercent = 20,
@@ -243,11 +239,11 @@ object BuiltInFilaments {
             nozzleTempFirstLayerC = 270,
             nozzleTempOtherLayersC = 270,
             bedTempByPlateC =
-                mapOf(
-                    PlateType.TEXTURED_PEI to 105,
-                    PlateType.SMOOTH_PEI to 105,
-                    PlateType.ENGINEERING_PLATE to 110,
-                ),
+            mapOf(
+                PlateType.TEXTURED_PEI to 105,
+                PlateType.SMOOTH_PEI to 105,
+                PlateType.ENGINEERING_PLATE to 110,
+            ),
             targetChamberTempC = 65,
             fanMinPercent = 0,
             fanMaxPercent = 25,
@@ -272,11 +268,11 @@ object BuiltInFilaments {
             nozzleTempFirstLayerC = 230,
             nozzleTempOtherLayersC = 230,
             bedTempByPlateC =
-                mapOf(
-                    PlateType.TEXTURED_PEI to 45,
-                    PlateType.SMOOTH_PEI to 45,
-                    PlateType.ENGINEERING_PLATE to 40,
-                ),
+            mapOf(
+                PlateType.TEXTURED_PEI to 45,
+                PlateType.SMOOTH_PEI to 45,
+                PlateType.ENGINEERING_PLATE to 40,
+            ),
             targetChamberTempC = 0,
             fanMinPercent = 80,
             fanMaxPercent = 100,
@@ -310,31 +306,30 @@ object BuiltInFilaments {
 
     fun requireById(id: String): FilamentPreset = requireNotNull(byIdMap[id]) { "Unknown FilamentPreset id: '$id'" }
 
-    fun defaultAmsSlots(primaryFilamentId: String = PLA.id): List<AmsSlotConfig> =
-        listOf(
-            AmsSlotConfig(
-                slot1Based = 1,
-                unitType = AmsUnitType.AMS_2_PRO,
-                filamentPresetId = primaryFilamentId,
-                assignedHotendIndex = 0,
-            ),
-            AmsSlotConfig(
-                slot1Based = 2,
-                unitType = AmsUnitType.AMS_2_PRO,
-                filamentPresetId = PETG.id,
-                assignedHotendIndex = 0,
-            ),
-            AmsSlotConfig(
-                slot1Based = 3,
-                unitType = AmsUnitType.AMS_2_PRO,
-                filamentPresetId = ASA.id,
-                assignedHotendIndex = 1,
-            ),
-            AmsSlotConfig(
-                slot1Based = 4,
-                unitType = AmsUnitType.AMS_2_PRO,
-                filamentPresetId = TPU_FOR_AMS.id,
-                assignedHotendIndex = 1,
-            ),
-        )
+    fun defaultAmsSlots(primaryFilamentId: String = PLA.id): List<AmsSlotConfig> = listOf(
+        AmsSlotConfig(
+            slot1Based = 1,
+            unitType = AmsUnitType.AMS_2_PRO,
+            filamentPresetId = primaryFilamentId,
+            assignedHotendIndex = 0,
+        ),
+        AmsSlotConfig(
+            slot1Based = 2,
+            unitType = AmsUnitType.AMS_2_PRO,
+            filamentPresetId = PETG.id,
+            assignedHotendIndex = 0,
+        ),
+        AmsSlotConfig(
+            slot1Based = 3,
+            unitType = AmsUnitType.AMS_2_PRO,
+            filamentPresetId = ASA.id,
+            assignedHotendIndex = 1,
+        ),
+        AmsSlotConfig(
+            slot1Based = 4,
+            unitType = AmsUnitType.AMS_2_PRO,
+            filamentPresetId = TPU_FOR_AMS.id,
+            assignedHotendIndex = 1,
+        ),
+    )
 }

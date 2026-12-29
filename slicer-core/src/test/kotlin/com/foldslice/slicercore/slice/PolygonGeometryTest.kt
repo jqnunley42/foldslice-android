@@ -86,10 +86,6 @@ class PolygonGeometryTest {
         assertEquals(AdhesionType.SKIRT, PlanarSlicer.resolveAdhesionType(config, listOf(DemoMeshes.calibrationCube20mm().bounds)))
     }
 
-    private fun square(
-        x0: Double,
-        y0: Double,
-        x1: Double,
-        y1: Double,
-    ): List<Vec2> = listOf(Vec2(x0, y0), Vec2(x1, y0), Vec2(x1, y1), Vec2(x0, y1))
+    private fun square(x0: Double, y0: Double, x1: Double, y1: Double): List<Vec2> =
+        listOf(Vec2(x0, y0), Vec2(x1, y0), Vec2(x1, y1), Vec2(x0, y1))
 }

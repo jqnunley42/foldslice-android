@@ -15,9 +15,7 @@ private const val HEX_UPPER_DIGITS = "0123456789ABCDEF"
  * Controls how FoldSlice interacts with a Bambu Lab printer on the local network.
  */
 @Serializable
-enum class PrinterConnectionMode(
-    val allowsAutoStartPrint: Boolean,
-) {
+enum class PrinterConnectionMode(val allowsAutoStartPrint: Boolean) {
     /**
      * Cloud-Safe Mode: Upload Only + Read-Only Status (Default).
      *
@@ -50,10 +48,9 @@ data class BambuPrinterConfig(
     val mqttsPort: Int = BambuLanProtocolConstants.MQTTS_TLS_PORT,
     val uploadDirectory: String = "/cache",
 ) {
-    override fun toString(): String =
-        "BambuPrinterConfig(host=$host, serialNumber=$serialNumber, accessCode=<redacted>, " +
-            "approvedCertSha256Pin=$approvedCertSha256Pin, connectionMode=$connectionMode, " +
-            "ftpsPort=$ftpsPort, mqttsPort=$mqttsPort, uploadDirectory=$uploadDirectory)"
+    override fun toString(): String = "BambuPrinterConfig(host=$host, serialNumber=$serialNumber, accessCode=<redacted>, " +
+        "approvedCertSha256Pin=$approvedCertSha256Pin, connectionMode=$connectionMode, " +
+        "ftpsPort=$ftpsPort, mqttsPort=$mqttsPort, uploadDirectory=$uploadDirectory)"
 }
 
 /**
@@ -68,9 +65,8 @@ data class ServerCertificateInfo(
     val notAfterEpochMs: Long,
 ) {
     companion object {
-        fun normalizePin(pin: String): ByteArray =
-            com.foldslice.bambulan.model
-                .normalizePin(pin)
+        fun normalizePin(pin: String): ByteArray = com.foldslice.bambulan.model
+            .normalizePin(pin)
 
         fun formatSha256Fingerprint(bytes: ByteArray): String {
             require(bytes.size == SHA256_BYTE_LENGTH) {
@@ -128,11 +124,7 @@ fun normalizePin(pin: String): ByteArray {
 /**
  * Streaming progress snapshot emitted while uploading a `.gcode.3mf` package over Implicit FTPS.
  */
-data class UploadProgress(
-    val bytesTransferred: Long,
-    val totalBytes: Long,
-    val stage: String,
-) {
+data class UploadProgress(val bytesTransferred: Long, val totalBytes: Long, val stage: String) {
     val fraction: Float
         get() =
             when {
@@ -146,34 +138,20 @@ data class UploadProgress(
  * High-level state emitted by `BambuLanService.sendJobToPrinter`.
  */
 sealed class SendJobState {
-    data class Uploading(
-        val progress: UploadProgress,
-    ) : SendJobState()
+    data class Uploading(val progress: UploadProgress) : SendJobState()
 
-    data class StartingPrint(
-        val remotePath: String,
-    ) : SendJobState()
+    data class StartingPrint(val remotePath: String) : SendJobState()
 
-    data class UploadedCloudSafe(
-        val remotePath: String,
-    ) : SendJobState()
+    data class UploadedCloudSafe(val remotePath: String) : SendJobState()
 
-    data class UploadedAndStarted(
-        val remotePath: String,
-    ) : SendJobState()
+    data class UploadedAndStarted(val remotePath: String) : SendJobState()
 }
 
 /**
  * Status of an individual AMS spool slot reported over Bambu LAN telemetry.
  */
 @Serializable
-data class AmsTrayStatus(
-    val amsIndex: Int,
-    val trayIndex: Int,
-    val filamentType: String,
-    val colorHex: String,
-    val remainPercent: Int?,
-)
+data class AmsTrayStatus(val amsIndex: Int, val trayIndex: Int, val filamentType: String, val colorHex: String, val remainPercent: Int?)
 
 /**
  * Live printer telemetry snapshot parsed from `device/{serial}/report` MQTTS JSON payloads.
@@ -196,69 +174,48 @@ data class BambuPrinterTelemetry(
     val updatedAtEpochMs: Long,
 ) {
     companion object {
-        fun empty(updatedAtEpochMs: Long = 0L): BambuPrinterTelemetry =
-            BambuPrinterTelemetry(
-                gcodeState = "UNKNOWN",
-                progressPercent = 0,
-                currentLayer = 0,
-                totalLayers = 0,
-                remainingTimeMinutes = 0,
-                nozzleTempC = 0.0,
-                nozzleTargetTempC = 0.0,
-                bedTempC = 0.0,
-                bedTargetTempC = 0.0,
-                chamberTempC = null,
-                amsTrays = emptyList(),
-                subtaskName = null,
-                wifiSignalDbm = null,
-                updatedAtEpochMs = updatedAtEpochMs,
-            )
+        fun empty(updatedAtEpochMs: Long = 0L): BambuPrinterTelemetry = BambuPrinterTelemetry(
+            gcodeState = "UNKNOWN",
+            progressPercent = 0,
+            currentLayer = 0,
+            totalLayers = 0,
+            remainingTimeMinutes = 0,
+            nozzleTempC = 0.0,
+            nozzleTargetTempC = 0.0,
+            bedTempC = 0.0,
+            bedTargetTempC = 0.0,
+            chamberTempC = null,
+            amsTrays = emptyList(),
+            subtaskName = null,
+            wifiSignalDbm = null,
+            updatedAtEpochMs = updatedAtEpochMs,
+        )
     }
 }
 
 /**
  * Domain error hierarchy for Bambu Lab LAN TLS, Implicit FTPS, and MQTTS operations.
  */
-sealed class BambuLanException(
-    message: String,
-    cause: Throwable? = null,
-) : Exception(message, cause) {
-    class TofuApprovalRequired(
-        val certificate: ServerCertificateInfo,
-        cause: Throwable? = null,
-    ) : BambuLanException(
+sealed class BambuLanException(message: String, cause: Throwable? = null) : Exception(message, cause) {
+    class TofuApprovalRequired(val certificate: ServerCertificateInfo, cause: Throwable? = null) :
+        BambuLanException(
             message = "First-use TLS certificate approval required (SHA-256: ${certificate.sha256Fingerprint}).",
             cause = cause,
         )
 
-    class CertificatePinMismatch(
-        val expectedPin: String,
-        val actualCertificate: ServerCertificateInfo,
-        cause: Throwable? = null,
-    ) : BambuLanException(
+    class CertificatePinMismatch(val expectedPin: String, val actualCertificate: ServerCertificateInfo, cause: Throwable? = null) :
+        BambuLanException(
             message =
-                "Certificate SHA-256 pin mismatch: expected $expectedPin, " +
-                    "got ${actualCertificate.sha256Fingerprint}.",
+            "Certificate SHA-256 pin mismatch: expected $expectedPin, " +
+                "got ${actualCertificate.sha256Fingerprint}.",
             cause = cause,
         )
 
-    class CloudSafeModeBlocksAutoStart(
-        message: String,
-        cause: Throwable? = null,
-    ) : BambuLanException(message, cause)
+    class CloudSafeModeBlocksAutoStart(message: String, cause: Throwable? = null) : BambuLanException(message, cause)
 
-    class AuthenticationFailed(
-        message: String,
-        cause: Throwable? = null,
-    ) : BambuLanException(message, cause)
+    class AuthenticationFailed(message: String, cause: Throwable? = null) : BambuLanException(message, cause)
 
-    class ProtocolError(
-        message: String,
-        cause: Throwable? = null,
-    ) : BambuLanException(message, cause)
+    class ProtocolError(message: String, cause: Throwable? = null) : BambuLanException(message, cause)
 
-    class TransportIoError(
-        message: String,
-        cause: Throwable? = null,
-    ) : BambuLanException(message, cause)
+    class TransportIoError(message: String, cause: Throwable? = null) : BambuLanException(message, cause)
 }

@@ -56,12 +56,7 @@ object PngEncoder {
     private val CHUNK_IEND: ByteArray = byteArrayOf('I'.code.toByte(), 'E'.code.toByte(), 'N'.code.toByte(), 'D'.code.toByte())
     private val EMPTY_BYTES: ByteArray = ByteArray(0)
 
-    fun packRgba(
-        red: Int,
-        green: Int,
-        blue: Int,
-        alpha: Int = FULL_ALPHA,
-    ): Int {
+    fun packRgba(red: Int, green: Int, blue: Int, alpha: Int = FULL_ALPHA): Int {
         val r = red.coerceIn(0, FULL_ALPHA)
         val g = green.coerceIn(0, FULL_ALPHA)
         val b = blue.coerceIn(0, FULL_ALPHA)
@@ -81,13 +76,7 @@ object PngEncoder {
      * Composites a source RGBA color onto an opaque or translucent destination `0xRRGGBBAA` pixel
      * using standard straight-alpha `SRC_OVER` blending.
      */
-    fun blendOver(
-        dstRgba: Int,
-        srcRed: Int,
-        srcGreen: Int,
-        srcBlue: Int,
-        srcAlpha: Int,
-    ): Int {
+    fun blendOver(dstRgba: Int, srcRed: Int, srcGreen: Int, srcBlue: Int, srcAlpha: Int): Int {
         val clampedAlpha = srcAlpha.coerceIn(0, FULL_ALPHA)
         if (clampedAlpha == 0) {
             return dstRgba
@@ -111,10 +100,7 @@ object PngEncoder {
     /**
      * Parses a `#RRGGBB`, `RRGGBB`, `#RRGGBBAA`, or `RRGGBBAA` color string into `0xRRGGBBAA`.
      */
-    fun parseHexColor(
-        hex: String,
-        fallbackRgba: Int,
-    ): Int {
+    fun parseHexColor(hex: String, fallbackRgba: Int): Int {
         val cleaned = hex.trim().removePrefix("#")
         if (cleaned.length != HEX_LEN_RGB && cleaned.length != HEX_LEN_RGBA) {
             return fallbackRgba
@@ -137,11 +123,7 @@ object PngEncoder {
     /**
      * Encodes a row-major top-to-bottom `0xRRGGBBAA` pixel buffer into a spec-compliant PNG byte array.
      */
-    fun encodeRgba(
-        width: Int,
-        height: Int,
-        rgbaPixels: IntArray,
-    ): ByteArray {
+    fun encodeRgba(width: Int, height: Int, rgbaPixels: IntArray): ByteArray {
         require(width in 1..MAX_IMAGE_DIMENSION) {
             "PNG width must be in 1..$MAX_IMAGE_DIMENSION, got $width"
         }
@@ -166,10 +148,7 @@ object PngEncoder {
         return output.toByteArray()
     }
 
-    private fun buildIhdrData(
-        width: Int,
-        height: Int,
-    ): ByteArray {
+    private fun buildIhdrData(width: Int, height: Int): ByteArray {
         val data = ByteArray(IHDR_DATA_LENGTH)
         writeBigEndianInt(data, 0, width)
         writeBigEndianInt(data, 4, height)
@@ -181,11 +160,7 @@ object PngEncoder {
         return data
     }
 
-    private fun buildFilterZeroScanlines(
-        width: Int,
-        height: Int,
-        rgbaPixels: IntArray,
-    ): ByteArray {
+    private fun buildFilterZeroScanlines(width: Int, height: Int, rgbaPixels: IntArray): ByteArray {
         val rowStrideBytes = 1 + width * BYTES_PER_PIXEL_RGBA
         val raw = ByteArray(height * rowStrideBytes)
         var pixelIndex = 0
@@ -224,11 +199,7 @@ object PngEncoder {
         }
     }
 
-    private fun writeChunk(
-        out: ByteArrayOutputStream,
-        chunkType: ByteArray,
-        chunkData: ByteArray,
-    ) {
+    private fun writeChunk(out: ByteArrayOutputStream, chunkType: ByteArray, chunkData: ByteArray) {
         writeBigEndianIntToStream(out, chunkData.size)
         out.write(chunkType)
         if (chunkData.isNotEmpty()) {
@@ -242,21 +213,14 @@ object PngEncoder {
         writeBigEndianIntToStream(out, crc.value.toInt())
     }
 
-    private fun writeBigEndianInt(
-        target: ByteArray,
-        offset: Int,
-        value: Int,
-    ) {
+    private fun writeBigEndianInt(target: ByteArray, offset: Int, value: Int) {
         target[offset] = ((value ushr SHIFT_RED) and BYTE_MASK).toByte()
         target[offset + 1] = ((value ushr SHIFT_GREEN) and BYTE_MASK).toByte()
         target[offset + 2] = ((value ushr SHIFT_BLUE) and BYTE_MASK).toByte()
         target[offset + 3] = (value and BYTE_MASK).toByte()
     }
 
-    private fun writeBigEndianIntToStream(
-        out: ByteArrayOutputStream,
-        value: Int,
-    ) {
+    private fun writeBigEndianIntToStream(out: ByteArrayOutputStream, value: Int) {
         out.write((value ushr SHIFT_RED) and BYTE_MASK)
         out.write((value ushr SHIFT_GREEN) and BYTE_MASK)
         out.write((value ushr SHIFT_BLUE) and BYTE_MASK)

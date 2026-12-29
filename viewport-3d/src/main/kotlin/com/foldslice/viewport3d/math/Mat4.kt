@@ -37,10 +37,7 @@ object Mat4 {
         return m
     }
 
-    fun multiply(
-        lhs: FloatArray,
-        rhs: FloatArray,
-    ): FloatArray {
+    fun multiply(lhs: FloatArray, rhs: FloatArray): FloatArray {
         require(lhs.size == MATRIX_SIZE && rhs.size == MATRIX_SIZE) {
             "Expected 16-element 4x4 matrices."
         }
@@ -61,12 +58,7 @@ object Mat4 {
     /**
      * Builds an OpenGL clip-space (`z_ndc in [-1, 1]`) column-major perspective matrix.
      */
-    fun perspective(
-        fovYRad: Double,
-        aspectRatio: Double,
-        nearMm: Double,
-        farMm: Double,
-    ): FloatArray {
+    fun perspective(fovYRad: Double, aspectRatio: Double, nearMm: Double, farMm: Double): FloatArray {
         require(fovYRad > 0.0 && fovYRad < Math.PI) { "fovYRad must be in (0, PI)." }
         require(nearMm > 0.0 && farMm > nearMm) { "Require 0 < nearMm < farMm." }
 
@@ -86,11 +78,7 @@ object Mat4 {
     /**
      * Builds a right-handed column-major view matrix looking from [eye] toward [target] with [worldUp].
      */
-    fun lookAt(
-        eye: Vec3,
-        target: Vec3,
-        worldUp: Vec3 = Vec3.UNIT_Z,
-    ): FloatArray {
+    fun lookAt(eye: Vec3, target: Vec3, worldUp: Vec3 = Vec3.UNIT_Z): FloatArray {
         val rawForward = target - eye
         val forward =
             if (rawForward.lengthSquared <= SINGULAR_EPSILON) {
@@ -204,12 +192,7 @@ object Mat4 {
      * Transforms an NDC clip point `(ndcX, ndcY, ndcZ, 1.0)` by a column-major 4x4 inverse
      * view-projection matrix and performs perspective division.
      */
-    fun unprojectClipPoint(
-        invViewProj: DoubleArray,
-        ndcX: Double,
-        ndcY: Double,
-        ndcZ: Double,
-    ): Vec3? {
+    fun unprojectClipPoint(invViewProj: DoubleArray, ndcX: Double, ndcY: Double, ndcZ: Double): Vec3? {
         require(invViewProj.size == MATRIX_SIZE) { "Expected 16-element matrix." }
         val x = invViewProj[0] * ndcX + invViewProj[4] * ndcY + invViewProj[8] * ndcZ + invViewProj[12]
         val y = invViewProj[1] * ndcX + invViewProj[5] * ndcY + invViewProj[9] * ndcZ + invViewProj[13]
@@ -227,10 +210,7 @@ object Mat4 {
      * Projects a 3D world point through a column-major 4x4 view-projection matrix into NDC `[-1..1]^3`.
      * Returns `null` if the point lies on or behind the camera `w <= 0` plane.
      */
-    fun projectWorldToNdc(
-        viewProj: FloatArray,
-        world: Vec3,
-    ): Vec3? {
+    fun projectWorldToNdc(viewProj: FloatArray, world: Vec3): Vec3? {
         require(viewProj.size == MATRIX_SIZE) { "Expected 16-element matrix." }
         val x = viewProj[0] * world.x + viewProj[4] * world.y + viewProj[8] * world.z + viewProj[12]
         val y = viewProj[1] * world.x + viewProj[5] * world.y + viewProj[9] * world.z + viewProj[13]

@@ -27,10 +27,7 @@ data class PackedToolpathGeometry(
     val layerCount: Int
         get() = layerEndVertexExclusive.size
 
-    fun endVertexForLayer(
-        selectedLayerIndex: Int,
-        includeTravel: Boolean,
-    ): Int {
+    fun endVertexForLayer(selectedLayerIndex: Int, includeTravel: Boolean): Int {
         val ends = if (includeTravel) layerEndVertexExclusive else layerNoTravelEndVertexExclusive
         if (ends.isEmpty() || selectedLayerIndex < 0) {
             return 0
@@ -38,10 +35,7 @@ data class PackedToolpathGeometry(
         return ends[selectedLayerIndex.coerceAtMost(ends.lastIndex)]
     }
 
-    fun startVertexForLayer(
-        selectedLayerIndex: Int,
-        includeTravel: Boolean,
-    ): Int {
+    fun startVertexForLayer(selectedLayerIndex: Int, includeTravel: Boolean): Int {
         if (selectedLayerIndex <= 0) {
             return 0
         }
@@ -186,20 +180,14 @@ object ToolpathBufferBuilder {
         return if (isSorted) layers else layers.sortedBy { it.index }
     }
 
-    private fun isFiniteSegment(segment: ToolpathSegment): Boolean =
-        segment.startX.isFinite() &&
-            segment.startY.isFinite() &&
-            segment.startZ.isFinite() &&
-            segment.endX.isFinite() &&
-            segment.endY.isFinite() &&
-            segment.endZ.isFinite()
+    private fun isFiniteSegment(segment: ToolpathSegment): Boolean = segment.startX.isFinite() &&
+        segment.startY.isFinite() &&
+        segment.startZ.isFinite() &&
+        segment.endX.isFinite() &&
+        segment.endY.isFinite() &&
+        segment.endZ.isFinite()
 
-    private fun writeSegment(
-        target: FloatArray,
-        startOffset: Int,
-        segment: ToolpathSegment,
-        rgba: FloatArray,
-    ): Int {
+    private fun writeSegment(target: FloatArray, startOffset: Int, segment: ToolpathSegment, rgba: FloatArray): Int {
         var o = startOffset
         target[o++] = segment.startX
         target[o++] = segment.startY
@@ -219,22 +207,18 @@ object ToolpathBufferBuilder {
         return o
     }
 
-    private fun internalColorRgba(moveType: MoveType): FloatArray =
-        when (moveType) {
-            MoveType.OUTER_WALL -> OUTER_WALL_RGBA
-            MoveType.INNER_WALL -> INNER_WALL_RGBA
-            MoveType.TOP_BOTTOM_SKIN -> TOP_BOTTOM_SKIN_RGBA
-            MoveType.SPARSE_INFILL -> SPARSE_INFILL_RGBA
-            MoveType.SUPPORT -> SUPPORT_RGBA
-            MoveType.SKIRT_BRIM -> SKIRT_BRIM_RGBA
-            MoveType.PRIME_TOWER -> PRIME_TOWER_RGBA
-            MoveType.TRAVEL -> TRAVEL_RGBA
-        }
+    private fun internalColorRgba(moveType: MoveType): FloatArray = when (moveType) {
+        MoveType.OUTER_WALL -> OUTER_WALL_RGBA
+        MoveType.INNER_WALL -> INNER_WALL_RGBA
+        MoveType.TOP_BOTTOM_SKIN -> TOP_BOTTOM_SKIN_RGBA
+        MoveType.SPARSE_INFILL -> SPARSE_INFILL_RGBA
+        MoveType.SUPPORT -> SUPPORT_RGBA
+        MoveType.SKIRT_BRIM -> SKIRT_BRIM_RGBA
+        MoveType.PRIME_TOWER -> PRIME_TOWER_RGBA
+        MoveType.TRAVEL -> TRAVEL_RGBA
+    }
 
-    private fun rgbHexToRgba(
-        rgbHex: Int,
-        alpha: Float,
-    ): FloatArray {
+    private fun rgbHexToRgba(rgbHex: Int, alpha: Float): FloatArray {
         val r = ((rgbHex shr RED_SHIFT) and BYTE_MASK) / CHANNEL_MAX
         val g = ((rgbHex shr GREEN_SHIFT) and BYTE_MASK) / CHANNEL_MAX
         val b = (rgbHex and BYTE_MASK) / CHANNEL_MAX

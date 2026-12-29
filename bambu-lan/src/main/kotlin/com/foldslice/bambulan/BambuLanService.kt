@@ -35,10 +35,9 @@ class BambuLanService(
         host: String,
         port: Int = BambuLanProtocolConstants.FTPS_IMPLICIT_TLS_PORT,
         timeoutMs: Int = TofuTlsSocketConnector.DEFAULT_PROBE_TIMEOUT_MS,
-    ): ServerCertificateInfo =
-        withContext(Dispatchers.IO) {
-            tlsConnector.probeCertificate(host = host, port = port, timeoutMs = timeoutMs)
-        }
+    ): ServerCertificateInfo = withContext(Dispatchers.IO) {
+        tlsConnector.probeCertificate(host = host, port = port, timeoutMs = timeoutMs)
+    }
 
     /**
      * Streams live read-only printer telemetry snapshots from `device/{serial}/report`.
@@ -70,32 +69,31 @@ class BambuLanService(
         amsMapping: List<Int> = listOf(0),
         bedLeveling: Boolean = true,
         plateNumber: Int = 1,
-    ): Flow<SendJobState> =
-        flow {
-            val remotePath =
-                ftpsClient.uploadFileInCurrentContext(
-                    config = config,
-                    remoteFileName = remoteFileName,
-                    totalBytes = totalBytes,
-                    inputStreamProvider = inputStreamProvider,
-                    onProgress = { progress -> emit(SendJobState.Uploading(progress)) },
-                )
-            if (config.connectionMode.allowsAutoStartPrint) {
-                emit(SendJobState.StartingPrint(remotePath))
-                mqttClient.publishStartPrint(
-                    config = config,
-                    remoteFilePath = remotePath,
-                    subtaskName = subtaskName,
-                    useAms = useAms,
-                    amsMapping = amsMapping,
-                    bedLeveling = bedLeveling,
-                    plateNumber = plateNumber,
-                )
-                emit(SendJobState.UploadedAndStarted(remotePath))
-            } else {
-                emit(SendJobState.UploadedCloudSafe(remotePath))
-            }
-        }.flowOn(Dispatchers.IO)
+    ): Flow<SendJobState> = flow {
+        val remotePath =
+            ftpsClient.uploadFileInCurrentContext(
+                config = config,
+                remoteFileName = remoteFileName,
+                totalBytes = totalBytes,
+                inputStreamProvider = inputStreamProvider,
+                onProgress = { progress -> emit(SendJobState.Uploading(progress)) },
+            )
+        if (config.connectionMode.allowsAutoStartPrint) {
+            emit(SendJobState.StartingPrint(remotePath))
+            mqttClient.publishStartPrint(
+                config = config,
+                remoteFilePath = remotePath,
+                subtaskName = subtaskName,
+                useAms = useAms,
+                amsMapping = amsMapping,
+                bedLeveling = bedLeveling,
+                plateNumber = plateNumber,
+            )
+            emit(SendJobState.UploadedAndStarted(remotePath))
+        } else {
+            emit(SendJobState.UploadedCloudSafe(remotePath))
+        }
+    }.flowOn(Dispatchers.IO)
 
     /**
      * Starts a previously uploaded file on the printer via MQTT `project_file`.

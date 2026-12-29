@@ -1,11 +1,6 @@
 package com.foldslice.viewport3d
 
-enum class ViewportThemeMode(
-    val displayName: String,
-    val clearRed: Float,
-    val clearGreen: Float,
-    val clearBlue: Float,
-) {
+enum class ViewportThemeMode(val displayName: String, val clearRed: Float, val clearGreen: Float, val clearBlue: Float) {
     LIGHT(
         displayName = "Light",
         clearRed = 0.953f,

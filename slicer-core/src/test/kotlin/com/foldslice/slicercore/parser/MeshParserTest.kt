@@ -213,11 +213,7 @@ class MeshParserTest {
             object : InputStream() {
                 override fun read(): Int = ' '.code
 
-                override fun read(
-                    b: ByteArray,
-                    off: Int,
-                    len: Int,
-                ): Int {
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
                     b.fill(' '.code.toByte(), off, off + len)
                     return len
                 }
@@ -256,10 +252,7 @@ class MeshParserTest {
         }
     }
 
-    private fun encodeBinaryStl(
-        mesh: com.foldslice.slicercore.model.Mesh3D,
-        header: String,
-    ): ByteArray {
+    private fun encodeBinaryStl(mesh: com.foldslice.slicercore.model.Mesh3D, header: String): ByteArray {
         val out = ByteBuffer.allocate(84 + 50 * mesh.triangleCount).order(ByteOrder.LITTLE_ENDIAN)
         val headerBytes = header.toByteArray(Charsets.US_ASCII)
         out.put(headerBytes, 0, minOf(headerBytes.size, 80))
@@ -279,10 +272,7 @@ class MeshParserTest {
         return out.array()
     }
 
-    private fun buildZip(
-        entries: Map<String, ByteArray>,
-        level: Int = Deflater.DEFAULT_COMPRESSION,
-    ): ByteArray {
+    private fun buildZip(entries: Map<String, ByteArray>, level: Int = Deflater.DEFAULT_COMPRESSION): ByteArray {
         val baos = ByteArrayOutputStream()
         ZipOutputStream(baos).use { zos ->
             zos.setLevel(level)

@@ -39,30 +39,21 @@ enum class RotationAxis {
 object MeshTransformOps {
     private val DOWN_NORMAL: Vec3 = Vec3(0.0, 0.0, -1.0)
 
-    fun translate(
-        obj: PlateObject,
-        dx: Double,
-        dy: Double,
-        dz: Double,
-    ): PlateObject {
+    fun translate(obj: PlateObject, dx: Double, dy: Double, dz: Double): PlateObject {
         requireFinite(dx, "dx")
         requireFinite(dy, "dy")
         requireFinite(dz, "dz")
         return obj.copy(
             transform =
-                obj.transform.copy(
-                    translationX = obj.transform.translationX + dx,
-                    translationY = obj.transform.translationY + dy,
-                    translationZ = obj.transform.translationZ + dz,
-                ),
+            obj.transform.copy(
+                translationX = obj.transform.translationX + dx,
+                translationY = obj.transform.translationY + dy,
+                translationZ = obj.transform.translationZ + dz,
+            ),
         )
     }
 
-    fun rotate90(
-        obj: PlateObject,
-        axis: RotationAxis,
-        clockwise: Boolean = false,
-    ): PlateObject {
+    fun rotate90(obj: PlateObject, axis: RotationAxis, clockwise: Boolean = false): PlateObject {
         val deltaDeg = if (clockwise) -90.0 else 90.0
         val deltaRot =
             when (axis) {
@@ -77,29 +68,24 @@ object MeshTransformOps {
         val rotated =
             obj.copy(
                 transform =
-                    obj.transform.copy(
-                        rotationXDeg = rx,
-                        rotationYDeg = ry,
-                        rotationZDeg = rz,
-                    ),
+                obj.transform.copy(
+                    rotationXDeg = rx,
+                    rotationYDeg = ry,
+                    rotationZDeg = rz,
+                ),
             )
         val newCenter = rotated.worldBounds().center
         return rotated.copy(
             transform =
-                rotated.transform.copy(
-                    translationX = rotated.transform.translationX + (oldCenter.x - newCenter.x),
-                    translationY = rotated.transform.translationY + (oldCenter.y - newCenter.y),
-                    translationZ = rotated.transform.translationZ + (oldCenter.z - newCenter.z),
-                ),
+            rotated.transform.copy(
+                translationX = rotated.transform.translationX + (oldCenter.x - newCenter.x),
+                translationY = rotated.transform.translationY + (oldCenter.y - newCenter.y),
+                translationZ = rotated.transform.translationZ + (oldCenter.z - newCenter.z),
+            ),
         )
     }
 
-    fun scalePercent(
-        obj: PlateObject,
-        sxPercent: Double,
-        syPercent: Double = sxPercent,
-        szPercent: Double = sxPercent,
-    ): PlateObject {
+    fun scalePercent(obj: PlateObject, sxPercent: Double, syPercent: Double = sxPercent, szPercent: Double = sxPercent): PlateObject {
         if (!sxPercent.isFinite() || !syPercent.isFinite() || !szPercent.isFinite()) {
             throw SlicerException.InvalidGeometry("Scale percentages must be finite.")
         }
@@ -108,11 +94,11 @@ object MeshTransformOps {
         }
         return obj.copy(
             transform =
-                obj.transform.copy(
-                    scaleXPercent = sxPercent,
-                    scaleYPercent = syPercent,
-                    scaleZPercent = szPercent,
-                ),
+            obj.transform.copy(
+                scaleXPercent = sxPercent,
+                scaleYPercent = syPercent,
+                scaleZPercent = szPercent,
+            ),
         )
     }
 
@@ -123,9 +109,9 @@ object MeshTransformOps {
         val minZ = obj.worldBounds().min.z
         return obj.copy(
             transform =
-                obj.transform.copy(
-                    translationZ = obj.transform.translationZ - minZ,
-                ),
+            obj.transform.copy(
+                translationZ = obj.transform.translationZ - minZ,
+            ),
         )
     }
 
@@ -138,10 +124,10 @@ object MeshTransformOps {
         val plateBounds = printer.effectivePrintableBounds(hotendMode)
         return obj.copy(
             transform =
-                obj.transform.copy(
-                    translationX = obj.transform.translationX + (plateBounds.center.x - bounds.center.x),
-                    translationY = obj.transform.translationY + (plateBounds.center.y - bounds.center.y),
-                ),
+            obj.transform.copy(
+                translationX = obj.transform.translationX + (plateBounds.center.x - bounds.center.x),
+                translationY = obj.transform.translationY + (plateBounds.center.y - bounds.center.y),
+            ),
         )
     }
 
@@ -149,10 +135,7 @@ object MeshTransformOps {
      * Rotates [obj] using Rodrigues rotation so the selected world-space triangle's outward normal
      * aligns exactly with `(0, 0, -1)`, then drops the object so `worldBounds().min.z == 0.0`.
      */
-    fun layFlatOnFace(
-        obj: PlateObject,
-        triangleIndex: Int,
-    ): PlateObject {
+    fun layFlatOnFace(obj: PlateObject, triangleIndex: Int): PlateObject {
         if (triangleIndex !in obj.mesh.triangles.indices) {
             throw SlicerException.InvalidGeometry(
                 "Triangle index $triangleIndex is out of bounds (0..${obj.mesh.triangles.lastIndex}).",
@@ -173,20 +156,20 @@ object MeshTransformOps {
         val rotated =
             obj.copy(
                 transform =
-                    obj.transform.copy(
-                        rotationXDeg = rx,
-                        rotationYDeg = ry,
-                        rotationZDeg = rz,
-                    ),
+                obj.transform.copy(
+                    rotationXDeg = rx,
+                    rotationYDeg = ry,
+                    rotationZDeg = rz,
+                ),
             )
         val newCenter = rotated.worldBounds().center
         val recentered =
             rotated.copy(
                 transform =
-                    rotated.transform.copy(
-                        translationX = rotated.transform.translationX + (oldCenter.x - newCenter.x),
-                        translationY = rotated.transform.translationY + (oldCenter.y - newCenter.y),
-                    ),
+                rotated.transform.copy(
+                    translationX = rotated.transform.translationX + (oldCenter.x - newCenter.x),
+                    translationY = rotated.transform.translationY + (oldCenter.y - newCenter.y),
+                ),
             )
         return dropToBed(recentered)
     }
@@ -261,10 +244,7 @@ object MeshTransformOps {
         return unique.toList()
     }
 
-    private fun rodriguesRotationMatrix(
-        fromUnit: Vec3,
-        toUnit: Vec3,
-    ): DoubleArray {
+    private fun rodriguesRotationMatrix(fromUnit: Vec3, toUnit: Vec3): DoubleArray {
         val dot = fromUnit.dot(toUnit).coerceIn(-1.0, 1.0)
         if (dot > 1.0 - ALIGN_DOT_EPS) {
             return identity3x3()
@@ -293,10 +273,7 @@ object MeshTransformOps {
         return DoubleArray(MATRIX_3X3_SIZE) { idx -> id[idx] + k[idx] + k2[idx] * factor }
     }
 
-    private fun axisAngleMatrix(
-        axis: Vec3,
-        angleRad: Double,
-    ): DoubleArray {
+    private fun axisAngleMatrix(axis: Vec3, angleRad: Double): DoubleArray {
         val c = cos(angleRad)
         val s = sin(angleRad)
         val t = 1.0 - c
@@ -371,10 +348,7 @@ object MeshTransformOps {
         )
     }
 
-    private fun multiply3x3(
-        a: DoubleArray,
-        b: DoubleArray,
-    ): DoubleArray {
+    private fun multiply3x3(a: DoubleArray, b: DoubleArray): DoubleArray {
         val out = DoubleArray(MATRIX_3X3_SIZE)
         for (row in 0 until 3) {
             for (col in 0 until 3) {
@@ -387,18 +361,17 @@ object MeshTransformOps {
         return out
     }
 
-    private fun identity3x3(): DoubleArray =
-        doubleArrayOf(
-            1.0,
-            0.0,
-            0.0,
-            0.0,
-            1.0,
-            0.0,
-            0.0,
-            0.0,
-            1.0,
-        )
+    private fun identity3x3(): DoubleArray = doubleArrayOf(
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+    )
 
     /**
      * Extracts Euler XYZ angles in degrees for `R = Rz * Ry * Rx`, matching [Transform3D.toMatrix4x4].
@@ -430,19 +403,11 @@ object MeshTransformOps {
         return if (abs(normalized) < NORMAL_EPS) 0.0 else normalized
     }
 
-    private fun requireFinite(
-        value: Double,
-        name: String,
-    ) {
+    private fun requireFinite(value: Double, name: String) {
         if (!value.isFinite()) {
             throw SlicerException.InvalidGeometry("Transform parameter '$name' must be finite, got $value.")
         }
     }
 
-    private data class PlaneKey(
-        val nx: Long,
-        val ny: Long,
-        val nz: Long,
-        val d: Long,
-    )
+    private data class PlaneKey(val nx: Long, val ny: Long, val nz: Long, val d: Long)
 }

@@ -140,11 +140,7 @@ object PlateThumbnailRenderer {
         return moveType != MoveType.TRAVEL && startFinite && endFinite
     }
 
-    private fun drawBuildPlate(
-        canvas: RgbaCanvas,
-        proj: PlateProjection,
-        printer: PrinterPreset,
-    ) {
+    private fun drawBuildPlate(canvas: RgbaCanvas, proj: PlateProjection, printer: PrinterPreset) {
         val plateMinX = proj.plateLeftPx
         val plateMaxX = proj.plateRightPx
         val plateMinY = proj.plateTopPx
@@ -158,14 +154,7 @@ object PlateThumbnailRenderer {
         drawPlateBorder(canvas, plateMinX, plateMinY, plateMaxX, plateMaxY, radius)
     }
 
-    private fun drawPlateShadow(
-        canvas: RgbaCanvas,
-        minX: Double,
-        minY: Double,
-        maxX: Double,
-        maxY: Double,
-        radius: Double,
-    ) {
+    private fun drawPlateShadow(canvas: RgbaCanvas, minX: Double, minY: Double, maxX: Double, maxY: Double, radius: Double) {
         val startX = floor(minX).toInt().coerceIn(0, canvas.width - 1)
         val endX = ceil(maxX).toInt().coerceIn(0, canvas.width - 1)
         val startY = floor(minY + SHADOW_OFFSET_Y_PX).toInt().coerceIn(0, canvas.height - 1)
@@ -180,12 +169,7 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private fun drawPlateSurfaceAndZones(
-        canvas: RgbaCanvas,
-        proj: PlateProjection,
-        printer: PrinterPreset,
-        radius: Double,
-    ) {
+    private fun drawPlateSurfaceAndZones(canvas: RgbaCanvas, proj: PlateProjection, printer: PrinterPreset, radius: Double) {
         val startX = floor(proj.plateLeftPx).toInt().coerceIn(0, canvas.width - 1)
         val endX = ceil(proj.plateRightPx).toInt().coerceIn(0, canvas.width - 1)
         val startY = floor(proj.plateTopPx).toInt().coerceIn(0, canvas.height - 1)
@@ -223,12 +207,7 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private fun drawPlateGrid(
-        canvas: RgbaCanvas,
-        proj: PlateProjection,
-        printer: PrinterPreset,
-        radius: Double,
-    ) {
+    private fun drawPlateGrid(canvas: RgbaCanvas, proj: PlateProjection, printer: PrinterPreset, radius: Double) {
         val clip = RoundedRectClip(proj.plateLeftPx, proj.plateTopPx, proj.plateRightPx, proj.plateBottomPx, radius)
         drawVerticalGridLines(canvas, proj, printer, MINOR_GRID_MM, MINOR_GRID_COLOR, clip, skipMajor = true)
         drawHorizontalGridLines(canvas, proj, printer, MINOR_GRID_MM, MINOR_GRID_COLOR, clip, skipMajor = true)
@@ -286,12 +265,7 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private fun drawDualNozzleBoundaries(
-        canvas: RgbaCanvas,
-        proj: PlateProjection,
-        printer: PrinterPreset,
-        radius: Double,
-    ) {
+    private fun drawDualNozzleBoundaries(canvas: RgbaCanvas, proj: PlateProjection, printer: PrinterPreset, radius: Double) {
         if (!printer.isDualNozzle) {
             return
         }
@@ -317,14 +291,7 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private fun drawPlateBorder(
-        canvas: RgbaCanvas,
-        minX: Double,
-        minY: Double,
-        maxX: Double,
-        maxY: Double,
-        radius: Double,
-    ) {
+    private fun drawPlateBorder(canvas: RgbaCanvas, minX: Double, minY: Double, maxX: Double, maxY: Double, radius: Double) {
         val startX = floor(minX - 2.0).toInt().coerceIn(0, canvas.width - 1)
         val endX = ceil(maxX + 2.0).toInt().coerceIn(0, canvas.width - 1)
         val startY = floor(minY - 2.0).toInt().coerceIn(0, canvas.height - 1)
@@ -343,10 +310,7 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private fun drawOriginAccent(
-        canvas: RgbaCanvas,
-        proj: PlateProjection,
-    ) {
+    private fun drawOriginAccent(canvas: RgbaCanvas, proj: PlateProjection) {
         val ox = proj.mmToPxX(0.0)
         val oy = proj.mmToPxY(0.0)
         val xEnd = proj.mmToPxX(ORIGIN_AXIS_MM)
@@ -364,12 +328,7 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private fun drawToolpaths(
-        canvas: RgbaCanvas,
-        proj: PlateProjection,
-        segments: List<ToolpathSegment>,
-        slotColors: Map<Int, Int>,
-    ) {
+    private fun drawToolpaths(canvas: RgbaCanvas, proj: PlateProjection, segments: List<ToolpathSegment>, slotColors: Map<Int, Int>) {
         var minZ = Double.POSITIVE_INFINITY
         var maxZ = Double.NEGATIVE_INFINITY
         for (seg in segments) {
@@ -401,10 +360,7 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private fun resolveSegmentColor(
-        seg: ToolpathSegment,
-        slotColors: Map<Int, Int>,
-    ): Int {
+    private fun resolveSegmentColor(seg: ToolpathSegment, slotColors: Map<Int, Int>): Int {
         val filamentColor = slotColors[seg.amsSlot1Based] ?: DEFAULT_FILAMENT_COLOR
         return when (seg.moveType) {
             MoveType.OUTER_WALL -> filamentColor
@@ -418,12 +374,7 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private fun drawObjectsTopDown(
-        canvas: RgbaCanvas,
-        proj: PlateProjection,
-        objects: List<PlateObject>,
-        slotColors: Map<Int, Int>,
-    ) {
+    private fun drawObjectsTopDown(canvas: RgbaCanvas, proj: PlateProjection, objects: List<PlateObject>, slotColors: Map<Int, Int>) {
         val renderTris = ArrayList<ColoredTriangle>()
         var minZ = Double.POSITIVE_INFINITY
         var maxZ = Double.NEGATIVE_INFINITY
@@ -468,20 +419,14 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private fun computeMeshShade(
-        normal: Vec3,
-        zNorm: Double,
-    ): Double {
+    private fun computeMeshShade(normal: Vec3, zNorm: Double): Double {
         val ndotl = max(0.0, normal.dot(LIGHT_DIR))
         val ndoth = max(0.0, normal.dot(HALF_VEC))
         val specular = SPECULAR_STRENGTH * ndoth.pow(SPECULAR_POWER)
         return AMBIENT_STRENGTH + DIFFUSE_STRENGTH * ndotl + MESH_Z_LIFT * zNorm + specular
     }
 
-    private fun shadeMeshColor(
-        baseColor: Int,
-        shade: Double,
-    ): Int {
+    private fun shadeMeshColor(baseColor: Int, shade: Double): Int {
         val r = (PngEncoder.unpackRed(baseColor) * shade).roundToInt().coerceIn(0, PngEncoder.FULL_ALPHA)
         val g = (PngEncoder.unpackGreen(baseColor) * shade).roundToInt().coerceIn(0, PngEncoder.FULL_ALPHA)
         val b = (PngEncoder.unpackBlue(baseColor) * shade).roundToInt().coerceIn(0, PngEncoder.FULL_ALPHA)
@@ -564,19 +509,12 @@ object PlateThumbnailRenderer {
         return outsideDist + insideDist - clampedR
     }
 
-    private fun isMultipleOf(
-        value: Double,
-        step: Double,
-    ): Boolean {
+    private fun isMultipleOf(value: Double, step: Double): Boolean {
         val ratio = value / step
         return abs(ratio - ratio.roundToInt()) <= MULTIPLE_EPSILON
     }
 
-    private fun lerpColor(
-        a: Int,
-        b: Int,
-        t: Double,
-    ): Int {
+    private fun lerpColor(a: Int, b: Int, t: Double): Int {
         val ct = t.coerceIn(0.0, 1.0)
         val r = (PngEncoder.unpackRed(a) * (1.0 - ct) + PngEncoder.unpackRed(b) * ct).roundToInt()
         val g = (PngEncoder.unpackGreen(a) * (1.0 - ct) + PngEncoder.unpackGreen(b) * ct).roundToInt()
@@ -585,34 +523,18 @@ object PlateThumbnailRenderer {
         return PngEncoder.packRgba(r, g, bl, al)
     }
 
-    private fun scaleRgb(
-        color: Int,
-        factor: Double,
-    ): Int {
+    private fun scaleRgb(color: Int, factor: Double): Int {
         val r = (PngEncoder.unpackRed(color) * factor).roundToInt().coerceIn(0, PngEncoder.FULL_ALPHA)
         val g = (PngEncoder.unpackGreen(color) * factor).roundToInt().coerceIn(0, PngEncoder.FULL_ALPHA)
         val b = (PngEncoder.unpackBlue(color) * factor).roundToInt().coerceIn(0, PngEncoder.FULL_ALPHA)
         return PngEncoder.packRgba(r, g, b, PngEncoder.unpackAlpha(color))
     }
 
-    private data class RoundedRectClip(
-        val minX: Double,
-        val minY: Double,
-        val maxX: Double,
-        val maxY: Double,
-        val radius: Double,
-    ) {
-        fun contains(
-            x: Double,
-            y: Double,
-        ): Boolean = isInsideRoundedRect(x, y, minX, minY, maxX, maxY, radius)
+    private data class RoundedRectClip(val minX: Double, val minY: Double, val maxX: Double, val maxY: Double, val radius: Double) {
+        fun contains(x: Double, y: Double): Boolean = isInsideRoundedRect(x, y, minX, minY, maxX, maxY, radius)
     }
 
-    private data class ColoredTriangle(
-        val triangle: Triangle,
-        val normal: Vec3,
-        val baseColor: Int,
-    )
+    private data class ColoredTriangle(val triangle: Triangle, val normal: Vec3, val baseColor: Int)
 
     private data class PlateProjection(
         val plateLeftPx: Double,
@@ -629,11 +551,7 @@ object PlateThumbnailRenderer {
         fun pxToMmX(px: Double): Double = (px - plateLeftPx) / scalePxPerMm
 
         companion object {
-            fun create(
-                width: Int,
-                height: Int,
-                printer: PrinterPreset,
-            ): PlateProjection {
+            fun create(width: Int, height: Int, printer: PrinterPreset): PlateProjection {
                 val plateW = printer.printableWidthMm.coerceAtLeast(DEFAULT_DIM_FLOOR)
                 val plateD = printer.printableDepthMm.coerceAtLeast(DEFAULT_DIM_FLOOR)
                 val padX = width * PLATE_PADDING_FRACTION
@@ -657,28 +575,16 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private class RgbaCanvas(
-        val width: Int,
-        val height: Int,
-        fillColor: Int,
-    ) {
+    private class RgbaCanvas(val width: Int, val height: Int, fillColor: Int) {
         val pixels: IntArray = IntArray(width * height) { fillColor }
 
-        fun setPixel(
-            x: Int,
-            y: Int,
-            rgba: Int,
-        ) {
+        fun setPixel(x: Int, y: Int, rgba: Int) {
             if (x in 0 until width && y in 0 until height) {
                 pixels[y * width + x] = rgba
             }
         }
 
-        fun blendPixel(
-            x: Int,
-            y: Int,
-            srcRgba: Int,
-        ) {
+        fun blendPixel(x: Int, y: Int, srcRgba: Int) {
             if (x !in 0 until width || y !in 0 until height) {
                 return
             }
@@ -693,14 +599,7 @@ object PlateThumbnailRenderer {
                 )
         }
 
-        fun drawLine(
-            x0: Double,
-            y0: Double,
-            x1: Double,
-            y1: Double,
-            color: Int,
-            thick: Boolean,
-        ) {
+        fun drawLine(x0: Double, y0: Double, x1: Double, y1: Double, color: Int, thick: Boolean) {
             val ix0 = x0.roundToInt()
             val iy0 = y0.roundToInt()
             val ix1 = x1.roundToInt()

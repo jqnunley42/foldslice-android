@@ -127,29 +127,24 @@ class FoldSliceEngine : SlicingEngine {
         objects: List<PlateObject>,
         printableBounds: BoundingBox3,
         isCancelled: () -> Boolean,
-    ): List<WorldObjectData> =
-        objects.map { obj ->
-            checkCancelled(isCancelled)
-            val worldMesh = obj.transformedMesh()
-            if (worldMesh.triangles.isEmpty()) {
-                throw SlicerException.InvalidGeometry("Object '${obj.name}' has no triangles to slice.")
-            }
-            val bounds = worldMesh.bounds
-            if (!bounds.isWithin(printableBounds, BOUNDS_TOLERANCE_MM)) {
-                throw SlicerException.OutOfPrintableBounds(
-                    objectName = obj.name,
-                    objectBounds = bounds,
-                    printableBounds = printableBounds,
-                )
-            }
-            WorldObjectData(plateObject = obj, worldMesh = worldMesh, bounds = bounds)
+    ): List<WorldObjectData> = objects.map { obj ->
+        checkCancelled(isCancelled)
+        val worldMesh = obj.transformedMesh()
+        if (worldMesh.triangles.isEmpty()) {
+            throw SlicerException.InvalidGeometry("Object '${obj.name}' has no triangles to slice.")
         }
+        val bounds = worldMesh.bounds
+        if (!bounds.isWithin(printableBounds, BOUNDS_TOLERANCE_MM)) {
+            throw SlicerException.OutOfPrintableBounds(
+                objectName = obj.name,
+                objectBounds = bounds,
+                printableBounds = printableBounds,
+            )
+        }
+        WorldObjectData(plateObject = obj, worldMesh = worldMesh, bounds = bounds)
+    }
 
-    private fun resolvePrimeTowerRect(
-        worldMeshes: List<WorldObjectData>,
-        printableBounds: BoundingBox3,
-        config: SlicerConfig,
-    ): Rect2D? {
+    private fun resolvePrimeTowerRect(worldMeshes: List<WorldObjectData>, printableBounds: BoundingBox3, config: SlicerConfig): Rect2D? {
         val uniqueSlots = worldMeshes.map { it.plateObject.amsSlot1Based }.toSet()
         val uniqueHotends = worldMeshes.map { it.plateObject.hotendIndex }.toSet()
         val needsPrimeTower =
@@ -190,11 +185,7 @@ class FoldSliceEngine : SlicingEngine {
             return SlicedLayer(index = spec.index, zHeightMm = spec.zTopMm, layerHeightMm = layerH, segments = segments)
         }
 
-        private fun appendAdhesion(
-            segments: MutableList<ToolpathSegment>,
-            zFloat: Float,
-            layerH: Double,
-        ) {
+        private fun appendAdhesion(segments: MutableList<ToolpathSegment>, zFloat: Float, layerH: Double) {
             val speed = capSpeed(config.firstLayerSpeedMmPerS, config.defaultLineWidthMm, layerH, config)
             for (loop in adhesionLoops) {
                 appendLoopSegments(
@@ -252,12 +243,7 @@ class FoldSliceEngine : SlicingEngine {
             }
         }
 
-        private fun appendPrimeTower(
-            segments: MutableList<ToolpathSegment>,
-            zFloat: Float,
-            layerH: Double,
-            isFirstLayer: Boolean,
-        ) {
+        private fun appendPrimeTower(segments: MutableList<ToolpathSegment>, zFloat: Float, layerH: Double, isFirstLayer: Boolean) {
             val rect = primeTowerRect ?: return
             val baseSpeed = if (isFirstLayer) config.firstLayerSpeedMmPerS else config.innerWallSpeedMmPerS
             val ptSpeed = capSpeed(baseSpeed, config.defaultLineWidthMm, layerH, config)
@@ -369,10 +355,7 @@ class FoldSliceEngine : SlicingEngine {
         }
     }
 
-    private fun clampConfigToPrinter(
-        config: SlicerConfig,
-        printer: PrinterPreset,
-    ): SlicerConfig {
+    private fun clampConfigToPrinter(config: SlicerConfig, printer: PrinterPreset): SlicerConfig {
         val resolvedHotend = if (!printer.isDualNozzle) HotendMode.SINGLE else config.hotendMode
         val resolvedChamber = if (printer.hasActiveChamber) config.chamberTempC.coerceIn(0, printer.maxChamberTempC) else 0
         return config.copy(
@@ -385,11 +368,7 @@ class FoldSliceEngine : SlicingEngine {
         )
     }
 
-    private fun choosePrimeTowerRect(
-        bounds: BoundingBox3,
-        objectBounds: List<BoundingBox3>,
-        requestedWidthMm: Double,
-    ): Rect2D? {
+    private fun choosePrimeTowerRect(bounds: BoundingBox3, objectBounds: List<BoundingBox3>, requestedWidthMm: Double): Rect2D? {
         val w = requestedWidthMm.coerceIn(10.0, (bounds.sizeX - 2 * PRIME_TOWER_MARGIN_MM).coerceAtLeast(10.0))
         val h = PRIME_TOWER_DEFAULT_DEPTH_MM.coerceAtMost((bounds.sizeY - 2 * PRIME_TOWER_MARGIN_MM).coerceAtLeast(8.0))
         val candidates =
@@ -429,11 +408,7 @@ class FoldSliceEngine : SlicingEngine {
         }
     }
 
-    private data class WorldObjectData(
-        val plateObject: PlateObject,
-        val worldMesh: Mesh3D,
-        val bounds: BoundingBox3,
-    )
+    private data class WorldObjectData(val plateObject: PlateObject, val worldMesh: Mesh3D, val bounds: BoundingBox3)
 
     companion object {
         private fun appendLoopSegments(
@@ -476,12 +451,7 @@ class FoldSliceEngine : SlicingEngine {
             }
         }
 
-        private fun capSpeed(
-            targetSpeedMmPerS: Double,
-            lineWidthMm: Double,
-            layerHeightMm: Double,
-            config: SlicerConfig,
-        ): Double {
+        private fun capSpeed(targetSpeedMmPerS: Double, lineWidthMm: Double, layerHeightMm: Double, config: SlicerConfig): Double {
             val crossSection = (lineWidthMm * layerHeightMm).coerceAtLeast(MIN_SEG_LEN_MM)
             val flowCapSpeed = config.maxVolumetricFlowMm3PerS / crossSection
             return minOf(targetSpeedMmPerS, flowCapSpeed).coerceAtLeast(MIN_FEEDRATE_MM_PER_S)

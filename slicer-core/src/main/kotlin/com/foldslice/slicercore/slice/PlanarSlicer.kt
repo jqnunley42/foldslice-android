@@ -22,25 +22,14 @@ private const val TOP_LAYER_EPS_MM: Double = 1e-5
 private const val MIN_SLICE_SEG_LEN_SQ_MM2: Double = 1e-10
 private const val AUTO_BRIM_SLENDERNESS_RATIO: Double = 2.5
 
-data class LayerSliceSpec(
-    val index: Int,
-    val zTopMm: Double,
-    val zPlaneMm: Double,
-    val layerHeightMm: Double,
-)
+data class LayerSliceSpec(val index: Int, val zTopMm: Double, val zPlaneMm: Double, val layerHeightMm: Double)
 
-data class WallLoop(
-    val points: List<Vec2>,
-    val isOuterWall: Boolean,
-)
+data class WallLoop(val points: List<Vec2>, val isOuterWall: Boolean)
 
 object PlanarSlicer {
     private val WARP_PRONE_MATERIALS: Set<String> = setOf("ABS", "ASA", "PC", "PA6-CF")
 
-    fun buildLayerSchedule(
-        maxZMm: Double,
-        config: SlicerConfig,
-    ): List<LayerSliceSpec> {
+    fun buildLayerSchedule(maxZMm: Double, config: SlicerConfig): List<LayerSliceSpec> {
         if (maxZMm <= MIN_MODEL_HEIGHT_MM) {
             return emptyList()
         }
@@ -87,11 +76,7 @@ object PlanarSlicer {
      * Slices [mesh] across [schedule] using spatial Z-bucketing, micron-grid directed segment
      * stitching, RDP simplification, outer/hole region classification, and layer-0 elephant foot comp.
      */
-    fun sliceMesh(
-        mesh: Mesh3D,
-        schedule: List<LayerSliceSpec>,
-        config: SlicerConfig,
-    ): List<List<PolygonRegion2D>> {
+    fun sliceMesh(mesh: Mesh3D, schedule: List<LayerSliceSpec>, config: SlicerConfig): List<List<PolygonRegion2D>> {
         if (schedule.isEmpty() || mesh.triangles.isEmpty()) {
             return List(schedule.size) { emptyList() }
         }
@@ -180,10 +165,7 @@ object PlanarSlicer {
         return emitted to coreRegions
     }
 
-    fun resolveAdhesionType(
-        config: SlicerConfig,
-        objectBounds: List<BoundingBox3>,
-    ): AdhesionType {
+    fun resolveAdhesionType(config: SlicerConfig, objectBounds: List<BoundingBox3>): AdhesionType {
         if (config.adhesionType != AdhesionType.AUTO) {
             return config.adhesionType
         }
@@ -238,10 +220,7 @@ object PlanarSlicer {
         return loops
     }
 
-    private fun buildZBuckets(
-        triangles: List<Triangle>,
-        schedule: List<LayerSliceSpec>,
-    ): Array<MutableList<Triangle>> {
+    private fun buildZBuckets(triangles: List<Triangle>, schedule: List<LayerSliceSpec>): Array<MutableList<Triangle>> {
         val buckets = Array(schedule.size) { mutableListOf<Triangle>() }
         val firstZ = schedule.first().zPlaneMm
         val stepZ = if (schedule.size >= 2) schedule[1].zPlaneMm - schedule[0].zPlaneMm else 1.0
@@ -275,10 +254,7 @@ object PlanarSlicer {
         return buckets
     }
 
-    private fun intersectBucket(
-        triangles: List<Triangle>,
-        zPlane: Double,
-    ): List<Segment2D> {
+    private fun intersectBucket(triangles: List<Triangle>, zPlane: Double): List<Segment2D> {
         val segments = mutableListOf<Segment2D>()
         for (tri in triangles) {
             val seg = intersectTriangleWithZPlane(tri, zPlane) ?: continue
@@ -287,10 +263,7 @@ object PlanarSlicer {
         return segments
     }
 
-    private fun intersectTriangleWithZPlane(
-        tri: Triangle,
-        zPlane: Double,
-    ): Segment2D? {
+    private fun intersectTriangleWithZPlane(tri: Triangle, zPlane: Double): Segment2D? {
         val d0 = tri.v0.z - zPlane
         val d1 = tri.v1.z - zPlane
         val d2 = tri.v2.z - zPlane
@@ -330,14 +303,7 @@ object PlanarSlicer {
         return Segment2D(a, b)
     }
 
-    private fun interpolateXY(
-        x0: Double,
-        y0: Double,
-        d0: Double,
-        x1: Double,
-        y1: Double,
-        d1: Double,
-    ): Vec2 {
+    private fun interpolateXY(x0: Double, y0: Double, d0: Double, x1: Double, y1: Double, d1: Double): Vec2 {
         val t = d0 / (d0 - d1)
         return Vec2(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
     }
@@ -408,11 +374,7 @@ object PlanarSlicer {
         return closedContours
     }
 
-    private fun chooseContinuation(
-        prevDir: Vec2,
-        candidates: List<Int>,
-        segs: List<SnappedSeg>,
-    ): Int {
+    private fun chooseContinuation(prevDir: Vec2, candidates: List<Int>, segs: List<SnappedSeg>): Int {
         if (candidates.size == 1) {
             return candidates[0]
         }
@@ -447,23 +409,14 @@ object PlanarSlicer {
         return closed
     }
 
-    private data class GridVertex(
-        val x: Long,
-        val y: Long,
-    ) {
+    private data class GridVertex(val x: Long, val y: Long) {
         companion object {
-            fun from(p: Vec2): GridVertex =
-                GridVertex(
-                    x = (p.x * MICRON_GRID_SCALE).roundToLong(),
-                    y = (p.y * MICRON_GRID_SCALE).roundToLong(),
-                )
+            fun from(p: Vec2): GridVertex = GridVertex(
+                x = (p.x * MICRON_GRID_SCALE).roundToLong(),
+                y = (p.y * MICRON_GRID_SCALE).roundToLong(),
+            )
         }
     }
 
-    private data class SnappedSeg(
-        val ka: GridVertex,
-        val kb: GridVertex,
-        val a: Vec2,
-        val b: Vec2,
-    )
+    private data class SnappedSeg(val ka: GridVertex, val kb: GridVertex, val a: Vec2, val b: Vec2)
 }

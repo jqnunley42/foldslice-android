@@ -36,10 +36,7 @@ private const val MAX_TRI_SUBDIVISIONS: Int = 24
 private const val OVERHANG_TOP_EPS_MM: Double = 1e-4
 private const val PUSH_DIR_EPS_SQ: Double = 1e-8
 
-data class LayerSupportPaths(
-    val bodyPaths: List<List<Vec2>> = emptyList(),
-    val interfacePaths: List<List<Vec2>> = emptyList(),
-)
+data class LayerSupportPaths(val bodyPaths: List<List<Vec2>> = emptyList(), val interfacePaths: List<List<Vec2>> = emptyList())
 
 object SupportGenerator {
     fun generate(
@@ -485,20 +482,12 @@ object SupportGenerator {
         return clampToPrintableXY(cur, printableBounds, marginMm = 0.5)
     }
 
-    private fun clampToPrintableXY(
-        p: Vec2,
-        bounds: BoundingBox3,
-        marginMm: Double,
-    ): Vec2 =
-        Vec2(
-            x = p.x.coerceIn(bounds.min.x + marginMm, bounds.max.x - marginMm),
-            y = p.y.coerceIn(bounds.min.y + marginMm, bounds.max.y - marginMm),
-        )
+    private fun clampToPrintableXY(p: Vec2, bounds: BoundingBox3, marginMm: Double): Vec2 = Vec2(
+        x = p.x.coerceIn(bounds.min.x + marginMm, bounds.max.x - marginMm),
+        y = p.y.coerceIn(bounds.min.y + marginMm, bounds.max.y - marginMm),
+    )
 
-    private fun buildCircleSegments(
-        center: Vec2,
-        radius: Double,
-    ): List<Segment2D> {
+    private fun buildCircleSegments(center: Vec2, radius: Double): List<Segment2D> {
         val pts =
             List(TREE_RING_SIDES) { i ->
                 val angle = 2.0 * PI * i.toDouble() / TREE_RING_SIDES.toDouble()
@@ -556,11 +545,7 @@ object SupportGenerator {
         return chains
     }
 
-    private fun isBlockedByModel(
-        p: Vec2,
-        modelRegions: List<PolygonRegion2D>,
-        xySep: Double,
-    ): Boolean {
+    private fun isBlockedByModel(p: Vec2, modelRegions: List<PolygonRegion2D>, xySep: Double): Boolean {
         for (region in modelRegions) {
             if (!region.bounds.contains(p, xySep)) {
                 continue
@@ -572,11 +557,7 @@ object SupportGenerator {
         return false
     }
 
-    private fun sampleTrianglePoints(
-        tri: Triangle,
-        spacingMm: Double,
-        emit: (Double, Double, Double) -> Unit,
-    ) {
+    private fun sampleTrianglePoints(tri: Triangle, spacingMm: Double, emit: (Double, Double, Double) -> Unit) {
         val c = tri.centroid
         emit(c.x, c.y, c.z)
         val maxEdge = maxOf(tri.v0.distanceTo(tri.v1), tri.v1.distanceTo(tri.v2), tri.v2.distanceTo(tri.v0))
@@ -595,10 +576,7 @@ object SupportGenerator {
         }
     }
 
-    private fun findHighestLayerAtOrBelow(
-        schedule: List<LayerSliceSpec>,
-        zLimit: Double,
-    ): Int {
+    private fun findHighestLayerAtOrBelow(schedule: List<LayerSliceSpec>, zLimit: Double): Int {
         var result = -1
         for (spec in schedule) {
             if (spec.zTopMm <= zLimit + OVERHANG_TOP_EPS_MM) {
@@ -610,25 +588,11 @@ object SupportGenerator {
         return result
     }
 
-    private data class OverhangSample(
-        val point: Vec2,
-        val baseLayer: Int,
-        val topLayer: Int,
-    )
+    private data class OverhangSample(val point: Vec2, val baseLayer: Int, val topLayer: Int)
 
-    private data class CellKey(
-        val gx: Int,
-        val gy: Int,
-    )
+    private data class CellKey(val gx: Int, val gy: Int)
 
-    private data class CellSpan(
-        val minLayer: Int,
-        val maxLayer: Int,
-    )
+    private data class CellSpan(val minLayer: Int, val maxLayer: Int)
 
-    private data class TreeNode(
-        val pos: Vec2,
-        val radius: Double,
-        val isTipLayersLeft: Int,
-    )
+    private data class TreeNode(val pos: Vec2, val radius: Double, val isTipLayersLeft: Int)
 }

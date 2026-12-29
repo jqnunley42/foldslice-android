@@ -17,12 +17,11 @@ internal class CancellableSocketTracker : Closeable {
     @Volatile
     private var cancelled = false
 
-    fun attachTo(context: CoroutineContext): DisposableHandle? =
-        context[Job]?.invokeOnCompletion { cause ->
-            if (cause != null) {
-                cancelAndCloseAll()
-            }
+    fun attachTo(context: CoroutineContext): DisposableHandle? = context[Job]?.invokeOnCompletion { cause ->
+        if (cause != null) {
+            cancelAndCloseAll()
         }
+    }
 
     fun track(socket: Socket) {
         val shouldCloseImmediately =
