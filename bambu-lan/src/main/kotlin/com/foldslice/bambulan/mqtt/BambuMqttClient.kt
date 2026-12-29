@@ -2,10 +2,14 @@ package com.foldslice.bambulan.mqtt
 
 import com.foldslice.bambulan.BambuLanProtocolConstants
 import com.foldslice.bambulan.ftps.BambuFtpsClient
+import com.foldslice.bambulan.hms.BambuHmsDecoder
 import com.foldslice.bambulan.model.AmsTrayStatus
+import com.foldslice.bambulan.model.BambuHmsAlert
 import com.foldslice.bambulan.model.BambuLanException
 import com.foldslice.bambulan.model.BambuPrinterConfig
 import com.foldslice.bambulan.model.BambuPrinterTelemetry
+import com.foldslice.bambulan.model.PrintControlCommand
+import com.foldslice.bambulan.model.PrinterConnectionMode
 import com.foldslice.bambulan.tls.CancellableSocketTracker
 import com.foldslice.bambulan.tls.TofuTlsSocketConnector
 import kotlinx.coroutines.CancellationException
@@ -25,6 +29,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -281,6 +286,67 @@ class BambuMqttClient(
                 plateNumber = plateNumber,
             )
 
+        publishCommandQos1(
+            config = config,
+            serial = serial,
+            payloadJson = payloadJson,
+            commandLabel = "project_file",
+        )
+    }
+
+    /**
+     * Publishes a `pause`, `resume`, or `stop` print control command to `device/{serial}/request`.
+     *
+     * Always rejected with [BambuLanException.CloudSafeModeBlocksControl] unless
+     * `config.connectionMode == PrinterConnectionMode.LAN_DEVELOPER`.
+     */
+    suspend fun publishPrintControl(config: BambuPrinterConfig, command: PrintControlCommand) {
+        if (config.connectionMode != PrinterConnectionMode.LAN_DEVELOPER) {
+            throw BambuLanException.CloudSafeModeBlocksControl(
+                "CLOUD_SAFE mode blocks publishing MQTT print control (${command.mqttCommand}) commands.",
+            )
+        }
+        val serial = validateSerialNumber(config.serialNumber)
+        val payloadJson =
+            buildPrintControlPayload(
+                sequenceId = sequenceCounter.getAndIncrement().toString(),
+                command = command,
+            )
+        publishCommandQos1(
+            config = config,
+            serial = serial,
+            payloadJson = payloadJson,
+            commandLabel = command.mqttCommand,
+        )
+    }
+
+    /**
+     * Publishes a `system.ledctrl` command for `chamber_light` to `device/{serial}/request`.
+     *
+     * Always rejected with [BambuLanException.CloudSafeModeBlocksControl] unless
+     * `config.connectionMode == PrinterConnectionMode.LAN_DEVELOPER`.
+     */
+    suspend fun publishChamberLight(config: BambuPrinterConfig, enabled: Boolean) {
+        if (config.connectionMode != PrinterConnectionMode.LAN_DEVELOPER) {
+            throw BambuLanException.CloudSafeModeBlocksControl(
+                "CLOUD_SAFE mode blocks publishing MQTT chamber light control commands.",
+            )
+        }
+        val serial = validateSerialNumber(config.serialNumber)
+        val payloadJson =
+            buildChamberLightPayload(
+                sequenceId = sequenceCounter.getAndIncrement().toString(),
+                enabled = enabled,
+            )
+        publishCommandQos1(
+            config = config,
+            serial = serial,
+            payloadJson = payloadJson,
+            commandLabel = "ledctrl",
+        )
+    }
+
+    private suspend fun publishCommandQos1(config: BambuPrinterConfig, serial: String, payloadJson: String, commandLabel: String) {
         withContext(Dispatchers.IO) {
             val socketTracker = CancellableSocketTracker()
             val cancelHandle = socketTracker.attachTo(currentCoroutineContext())
@@ -310,7 +376,7 @@ class BambuMqttClient(
                 primaryError = lanError
                 throw lanError
             } catch (ioError: IOException) {
-                val mapped = mapIoOrCancel(ioError, "Failed to publish MQTT project_file command to ${config.host}:${config.mqttsPort}.")
+                val mapped = mapIoOrCancel(ioError, "Failed to publish MQTT $commandLabel command to ${config.host}:${config.mqttsPort}.")
                 primaryError = mapped
                 throw mapped
             } finally {
@@ -342,6 +408,8 @@ class BambuMqttClient(
         val subtaskName = printObj.stringOrNull("subtask_name") ?: previous.subtaskName
         val wifiSignal = parseWifiSignalDbm(printObj["wifi_signal"]) ?: previous.wifiSignalDbm
         val amsTrays = parseAmsTrays(printObj["ams"]) ?: previous.amsTrays
+        val hmsAlerts = parseHmsAlerts(printObj["hms"]) ?: previous.hmsAlerts
+        val chamberLightOn = parseChamberLightOn(printObj["lights_report"]) ?: previous.chamberLightOn
 
         return BambuPrinterTelemetry(
             gcodeState = gcodeState,
@@ -358,6 +426,8 @@ class BambuMqttClient(
             subtaskName = subtaskName,
             wifiSignalDbm = wifiSignal,
             updatedAtEpochMs = nowEpochMs,
+            hmsAlerts = hmsAlerts,
+            chamberLightOn = chamberLightOn,
         )
     }
 
@@ -550,6 +620,11 @@ class BambuMqttClient(
         private const val HEX_DIGITS = "0123456789abcdef"
         private const val RGB_HEX_LENGTH = 6
         private const val RGBA_HEX_LENGTH = 8
+        private const val CHAMBER_LIGHT_NODE = "chamber_light"
+        private const val LED_MODE_ON = "on"
+        private const val LED_MODE_OFF = "off"
+        private const val DEFAULT_LED_ON_TIME_MS = 500
+        private const val DEFAULT_LED_OFF_TIME_MS = 500
 
         private val WIFI_SIGNAL_REGEX = Regex("""-?\d+""")
 
@@ -605,6 +680,26 @@ class BambuMqttClient(
             }
         }.toString()
 
+        internal fun buildPrintControlPayload(sequenceId: String, command: PrintControlCommand): String = buildJsonObject {
+            putJsonObject("print") {
+                put("sequence_id", sequenceId)
+                put("command", command.mqttCommand)
+            }
+        }.toString()
+
+        internal fun buildChamberLightPayload(sequenceId: String, enabled: Boolean): String = buildJsonObject {
+            putJsonObject("system") {
+                put("sequence_id", sequenceId)
+                put("command", "ledctrl")
+                put("led_node", CHAMBER_LIGHT_NODE)
+                put("led_mode", if (enabled) LED_MODE_ON else LED_MODE_OFF)
+                put("led_on_time", DEFAULT_LED_ON_TIME_MS)
+                put("led_off_time", DEFAULT_LED_OFF_TIME_MS)
+                put("loop_times", 0)
+                put("interval_time", 0)
+            }
+        }.toString()
+
         internal fun normalizeRemotePath(defaultUploadDirectory: String, remoteFilePath: String): String {
             val trimmed = remoteFilePath.trim().replace('\\', '/')
             val lastSlash = trimmed.lastIndexOf('/')
@@ -640,6 +735,39 @@ class BambuMqttClient(
         }
 
         private fun isForbiddenControlChar(ch: Char): Boolean = ch == '\r' || ch == '\n' || ch == '\u0000' || ch.isISOControl()
+
+        private fun parseHmsAlerts(hmsElement: JsonElement?): List<BambuHmsAlert>? {
+            val entries = hmsElement as? JsonArray ?: return null
+            return entries.mapNotNull { entry ->
+                val obj = entry as? JsonObject ?: return@mapNotNull null
+                val attr = parseHmsLong(obj["attr"]) ?: return@mapNotNull null
+                val code = parseHmsLong(obj["code"]) ?: return@mapNotNull null
+                BambuHmsDecoder.decode(attr = attr, code = code)
+            }
+        }
+
+        private fun parseHmsLong(element: JsonElement?): Long? {
+            val primitive = element as? JsonPrimitive ?: return null
+            if (!primitive.isString) {
+                return primitive.longOrNull
+            }
+            return BambuHmsDecoder.parseNumericOrHex(primitive.content)
+        }
+
+        private fun parseChamberLightOn(lightsReportElement: JsonElement?): Boolean? {
+            val entries = lightsReportElement as? JsonArray ?: return null
+            for (entry in entries) {
+                val obj = entry as? JsonObject ?: continue
+                if (obj.stringOrNull("node") == CHAMBER_LIGHT_NODE) {
+                    return when (obj.stringOrNull("mode")?.trim()?.lowercase()) {
+                        LED_MODE_ON -> true
+                        LED_MODE_OFF -> false
+                        else -> null
+                    }
+                }
+            }
+            return null
+        }
 
         private fun parseAmsTrays(amsElement: JsonElement?): List<AmsTrayStatus>? {
             val amsObject = amsElement as? JsonObject ?: return null

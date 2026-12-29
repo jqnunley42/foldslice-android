@@ -4,6 +4,8 @@ import com.foldslice.bambulan.ftps.BambuFtpsClient
 import com.foldslice.bambulan.model.BambuLanException
 import com.foldslice.bambulan.model.BambuPrinterConfig
 import com.foldslice.bambulan.model.BambuPrinterTelemetry
+import com.foldslice.bambulan.model.PrintControlCommand
+import com.foldslice.bambulan.model.PrinterConnectionMode
 import com.foldslice.bambulan.model.SendJobState
 import com.foldslice.bambulan.model.ServerCertificateInfo
 import com.foldslice.bambulan.mqtt.BambuMqttClient
@@ -20,7 +22,9 @@ import java.io.InputStream
  * MQTTS 3.1.1 telemetry / print-start commands (port 8883).
  *
  * Enforces the Cloud-Safe boundary: in `CLOUD_SAFE` mode jobs are uploaded over FTPS without
- * sending MQTT `project_file`, and direct calls to [startUploadedPrint] are rejected immediately.
+ * sending MQTT `project_file`, direct calls to [startUploadedPrint] are rejected with
+ * [BambuLanException.CloudSafeModeBlocksAutoStart], and remote controls ([sendPrintControl],
+ * [setChamberLight]) are rejected with [BambuLanException.CloudSafeModeBlocksControl].
  */
 class BambuLanService(
     private val tlsConnector: TofuTlsSocketConnector = TofuTlsSocketConnector(),
@@ -125,5 +129,37 @@ class BambuLanService(
             bedLeveling = bedLeveling,
             plateNumber = plateNumber,
         )
+    }
+
+    /**
+     * Sends a `pause`, `resume`, or `stop` print control command via MQTT `device/{serial}/request`.
+     *
+     * Immediately throws [BambuLanException.CloudSafeModeBlocksControl] unless
+     * `config.connectionMode == PrinterConnectionMode.LAN_DEVELOPER`.
+     */
+    suspend fun sendPrintControl(config: BambuPrinterConfig, command: PrintControlCommand) {
+        if (config.connectionMode != PrinterConnectionMode.LAN_DEVELOPER) {
+            throw BambuLanException.CloudSafeModeBlocksControl(
+                "Cloud-Safe mode blocks remote print control (${command.mqttCommand}). " +
+                    "Enable LAN + Developer mode to pause, resume, or stop prints remotely.",
+            )
+        }
+        mqttClient.publishPrintControl(config = config, command = command)
+    }
+
+    /**
+     * Toggles the printer chamber light via MQTT `system.ledctrl`.
+     *
+     * Immediately throws [BambuLanException.CloudSafeModeBlocksControl] unless
+     * `config.connectionMode == PrinterConnectionMode.LAN_DEVELOPER`.
+     */
+    suspend fun setChamberLight(config: BambuPrinterConfig, enabled: Boolean) {
+        if (config.connectionMode != PrinterConnectionMode.LAN_DEVELOPER) {
+            throw BambuLanException.CloudSafeModeBlocksControl(
+                "Cloud-Safe mode blocks remote chamber light control. " +
+                    "Enable LAN + Developer mode to toggle the chamber light remotely.",
+            )
+        }
+        mqttClient.publishChamberLight(config = config, enabled = enabled)
     }
 }

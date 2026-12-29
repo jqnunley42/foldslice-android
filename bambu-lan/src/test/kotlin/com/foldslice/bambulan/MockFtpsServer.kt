@@ -31,6 +31,7 @@ internal class MockFtpsServer(
     private val readDelayPerChunkMs: Long = 0L,
     private val acceptMultipleConnections: Boolean = false,
     private val enabledProtocols: Array<String>? = null,
+    val requireSessionReuse: Boolean = false,
 ) : Closeable {
     private val serverSocket: SSLServerSocket =
         serverIdentity.openLoopbackServerSocket().apply {
@@ -52,6 +53,7 @@ internal class MockFtpsServer(
     val lastControlSessionCreationTime: AtomicReference<Long?> = AtomicReference(null)
     val lastDataSessionId: AtomicReference<ByteArray?> = AtomicReference(null)
     val lastDataSessionCreationTime: AtomicReference<Long?> = AtomicReference(null)
+    val rejectedSessionReuse: AtomicBoolean = AtomicBoolean(false)
 
     init {
         workerThread =
@@ -83,7 +85,7 @@ internal class MockFtpsServer(
         }
     }
 
-    private class FtpsSessionState(val output: java.io.OutputStream) {
+    private class FtpsSessionState(val output: java.io.OutputStream, val controlSessionId: ByteArray?) {
         var pendingUser: String = ""
         var authenticated: Boolean = false
         var running: Boolean = true
@@ -104,10 +106,11 @@ internal class MockFtpsServer(
     private fun serveSession(socket: SSLSocket) {
         socket.soTimeout = 5_000
         socket.startHandshake()
-        lastControlSessionId.set(socket.session.id)
+        val controlSessionId = socket.session.id
+        lastControlSessionId.set(controlSessionId)
         lastControlSessionCreationTime.set(socket.session.creationTime)
         val input = BufferedInputStream(socket.inputStream)
-        val state = FtpsSessionState(socket.outputStream)
+        val state = FtpsSessionState(socket.outputStream, controlSessionId)
         try {
             sendWelcome(state.output)
             while (state.running && !stopped.get()) {
@@ -225,7 +228,7 @@ internal class MockFtpsServer(
         }
         uploadedFileName.set(arg)
         writeLine(state.output, "150 Ok to send data")
-        val received = readPassiveTlsData(dataServer)
+        val received = readPassiveTlsData(dataServer, state.controlSessionId, state.output)
         state.passiveServer = null
         if (received != null) {
             uploadedBytes.set(received)
@@ -235,7 +238,11 @@ internal class MockFtpsServer(
         }
     }
 
-    private fun readPassiveTlsData(passiveServer: ServerSocket): ByteArray? = try {
+    private fun readPassiveTlsData(
+        passiveServer: ServerSocket,
+        controlSessionId: ByteArray?,
+        controlOutput: java.io.OutputStream,
+    ): ByteArray? = try {
         passiveServer.soTimeout = 5_000
         passiveServer.use { listener ->
             val rawSocket = listener.accept()
@@ -255,8 +262,14 @@ internal class MockFtpsServer(
             sslData.soTimeout = 5_000
             sslData.use { data ->
                 data.startHandshake()
-                lastDataSessionId.set(data.session.id)
+                val dataSessionId = data.session.id
+                lastDataSessionId.set(dataSessionId)
                 lastDataSessionCreationTime.set(data.session.creationTime)
+                if (requireSessionReuse && !isMatchingNonEmptySessionId(controlSessionId, dataSessionId)) {
+                    rejectedSessionReuse.set(true)
+                    writeLine(controlOutput, "522 SSL session reuse required on data channel")
+                    return null
+                }
                 val output = ByteArrayOutputStream()
                 val chunk = ByteArray(8 * 1024)
                 val input = data.inputStream
@@ -281,6 +294,12 @@ internal class MockFtpsServer(
         lastClientError.set(interrupted)
         null
     }
+
+    private fun isMatchingNonEmptySessionId(controlSessionId: ByteArray?, dataSessionId: ByteArray?): Boolean = controlSessionId != null &&
+        controlSessionId.isNotEmpty() &&
+        dataSessionId != null &&
+        dataSessionId.isNotEmpty() &&
+        dataSessionId.contentEquals(controlSessionId)
 
     private fun writeLine(output: java.io.OutputStream, line: String) {
         output.write("$line\r\n".toByteArray(StandardCharsets.US_ASCII))

@@ -33,12 +33,21 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.BufferedReader
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InputStreamReader
+import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 import kotlin.random.Random
 
 class BambuLanTransportTest {
@@ -628,6 +637,115 @@ class BambuLanTransportTest {
                 controlId.contentEquals(dataId),
             )
             assertEquals(server.lastControlSessionCreationTime.get(), server.lastDataSessionCreationTime.get())
+        }
+    }
+
+    @Test
+    fun ftpsRequireSessionReuseAcceptsBambuClientAndRejectsNonResumingRawClientWith522() = runBlocking {
+        val payload = "strict-session-reuse-payload".toByteArray(StandardCharsets.UTF_8)
+        MockFtpsServer(
+            serverIdentity = printerIdentity,
+            enabledProtocols = arrayOf("TLSv1.2"),
+            requireSessionReuse = true,
+        ).use { server ->
+            val config = testConfig(ftpsPort = server.port, mqttsPort = 1, pin = printerIdentity.info.sha256Fingerprint)
+            val remotePath =
+                BambuFtpsClient().uploadFileWithResult(
+                    config = config,
+                    remoteFileName = "strict_reuse.gcode.3mf",
+                    totalBytes = payload.size.toLong(),
+                    inputStreamProvider = { ByteArrayInputStream(payload) },
+                )
+            assertEquals("/cache/strict_reuse.gcode.3mf", remotePath)
+            assertArrayEquals(payload, server.uploadedBytes.get())
+            assertFalse("Expected no session reuse rejection for BambuFtpsClient", server.rejectedSessionReuse.get())
+            val controlId = server.lastControlSessionId.get()
+            val dataId = server.lastDataSessionId.get()
+            assertNotNull(controlId)
+            assertNotNull(dataId)
+            assertTrue(controlId!!.isNotEmpty())
+            assertTrue(controlId.contentEquals(dataId))
+        }
+
+        MockFtpsServer(
+            serverIdentity = printerIdentity,
+            enabledProtocols = arrayOf("TLSv1.2"),
+            requireSessionReuse = true,
+        ).use { server ->
+            val trustAll =
+                arrayOf<TrustManager>(
+                    object : X509TrustManager {
+                        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+
+                        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+
+                        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+                    },
+                )
+            val controlSslContext = SSLContext.getInstance("TLS").apply { init(null, trustAll, SecureRandom()) }
+            val freshDataSslContext = SSLContext.getInstance("TLS").apply { init(null, trustAll, SecureRandom()) }
+
+            val controlSocket =
+                (controlSslContext.socketFactory.createSocket("127.0.0.1", server.port) as SSLSocket).apply {
+                    enabledProtocols = arrayOf("TLSv1.2")
+                    soTimeout = 3_000
+                    startHandshake()
+                }
+            controlSocket.use { control ->
+                val reader = BufferedReader(InputStreamReader(control.inputStream, StandardCharsets.US_ASCII))
+                val writer = control.outputStream
+
+                fun readFtpReply(): String {
+                    val first = reader.readLine() ?: error("Unexpected EOF from MockFtpsServer")
+                    if (first.length > 3 && first[3] == '-') {
+                        val endPrefix = first.substring(0, 3) + " "
+                        while (true) {
+                            val next = reader.readLine() ?: error("Unexpected EOF in multiline reply")
+                            if (next.startsWith(endPrefix)) {
+                                return next
+                            }
+                        }
+                    }
+                    return first
+                }
+
+                fun sendCmd(cmd: String): String {
+                    writer.write("$cmd\r\n".toByteArray(StandardCharsets.US_ASCII))
+                    writer.flush()
+                    return readFtpReply()
+                }
+
+                assertTrue(readFtpReply().startsWith("220"))
+                assertTrue(sendCmd("PBSZ 0").startsWith("200"))
+                assertTrue(sendCmd("PROT P").startsWith("200"))
+                assertTrue(sendCmd("USER bblp").startsWith("331"))
+                assertTrue(sendCmd("PASS 12345678").startsWith("230"))
+                assertTrue(sendCmd("TYPE I").startsWith("200"))
+                val pasvReply = sendCmd("PASV")
+                assertTrue("Expected 227 PASV reply, got: $pasvReply", pasvReply.startsWith("227"))
+                val dataPort = BambuFtpsClient.parsePasvPort(pasvReply)
+
+                val rawDataSocket = Socket("127.0.0.1", dataPort).apply { soTimeout = 3_000 }
+                val storReply = sendCmd("STOR no_reuse.gcode.3mf")
+                assertTrue("Expected 150 STOR reply, got: $storReply", storReply.startsWith("150"))
+
+                val nonResumingData =
+                    (freshDataSslContext.socketFactory.createSocket(rawDataSocket, "127.0.0.1", dataPort, true) as SSLSocket).apply {
+                        enabledProtocols = arrayOf("TLSv1.2")
+                        soTimeout = 3_000
+                    }
+                nonResumingData.use { data ->
+                    data.startHandshake()
+                    val rejectReply = readFtpReply()
+                    assertTrue("Expected 522 rejection, got: $rejectReply", rejectReply.startsWith("522"))
+                    assertTrue("Expected server to mark rejectedSessionReuse", server.rejectedSessionReuse.get())
+                    assertEquals("Server must not read payload after rejecting TLS session reuse", null, server.uploadedBytes.get())
+                    assertTrue(
+                        "Expected different session IDs",
+                        !server.lastControlSessionId.get()!!.contentEquals(server.lastDataSessionId.get()),
+                    )
+                }
+            }
         }
     }
 

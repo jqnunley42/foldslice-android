@@ -148,6 +148,44 @@ sealed class SendJobState {
 }
 
 /**
+ * Printer discovered on the local network via SSDP `M-SEARCH` or `NOTIFY` announcements.
+ */
+@Serializable
+data class DiscoveredBambuPrinter(
+    val host: String,
+    val serialNumber: String,
+    val displayName: String,
+    val modelId: String?,
+    val rawLocation: String? = null,
+)
+
+/**
+ * Severity levels reported by Bambu Lab Health Management System (HMS) alerts.
+ */
+@Serializable
+enum class HmsSeverity {
+    INFO,
+    WARNING,
+    SERIOUS,
+    FATAL,
+}
+
+/**
+ * Decoded Bambu Lab Health Management System (HMS) alert entry.
+ */
+@Serializable
+data class BambuHmsAlert(val attrHex: String, val codeHex: String, val severity: HmsSeverity, val title: String, val actionHint: String)
+
+/**
+ * Remote print control commands permitted only in [PrinterConnectionMode.LAN_DEVELOPER] mode.
+ */
+enum class PrintControlCommand(val mqttCommand: String) {
+    PAUSE("pause"),
+    RESUME("resume"),
+    STOP("stop"),
+}
+
+/**
  * Status of an individual AMS spool slot reported over Bambu LAN telemetry.
  */
 @Serializable
@@ -172,6 +210,8 @@ data class BambuPrinterTelemetry(
     val subtaskName: String?,
     val wifiSignalDbm: Int?,
     val updatedAtEpochMs: Long,
+    val hmsAlerts: List<BambuHmsAlert> = emptyList(),
+    val chamberLightOn: Boolean? = null,
 ) {
     companion object {
         fun empty(updatedAtEpochMs: Long = 0L): BambuPrinterTelemetry = BambuPrinterTelemetry(
@@ -189,6 +229,8 @@ data class BambuPrinterTelemetry(
             subtaskName = null,
             wifiSignalDbm = null,
             updatedAtEpochMs = updatedAtEpochMs,
+            hmsAlerts = emptyList(),
+            chamberLightOn = null,
         )
     }
 }
@@ -212,6 +254,8 @@ sealed class BambuLanException(message: String, cause: Throwable? = null) : Exce
         )
 
     class CloudSafeModeBlocksAutoStart(message: String, cause: Throwable? = null) : BambuLanException(message, cause)
+
+    class CloudSafeModeBlocksControl(message: String, cause: Throwable? = null) : BambuLanException(message, cause)
 
     class AuthenticationFailed(message: String, cause: Throwable? = null) : BambuLanException(message, cause)
 
