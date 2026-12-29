@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta
+        http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; connect-src 'none'; img-src 'none'; style-src 'none'; font-src 'none'; media-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';"
+    >
+    <title>FoldSlice OpenSCAD Sandbox</title>
+</head>
+<body>
+<script type="module">
+    import { createOpenSCAD } from "./openscad.js";
+
+    const MAX_LOG_LINES = 2000;
+    const MAX_LOG_BYTES = 512 * 1024;
+    const textEncoder = new TextEncoder();
+
+    function notifyError(lines, detail) {
+        if (window.FoldSliceCadBridge && typeof window.FoldSliceCadBridge.onError === "function") {
+            window.FoldSliceCadBridge.onError(JSON.stringify(lines), detail);
+        }
+    }
+
+    function appendLogLine(lines, state, rawText) {
+        if (rawText === undefined || rawText === null) {
+            return;
+        }
+        const text = String(rawText);
+        if (text.length === 0 || lines.length >= MAX_LOG_LINES || state.bytes >= MAX_LOG_BYTES) {
+            return;
+        }
+        const remaining = MAX_LOG_BYTES - state.bytes;
+        const clipped = text.length > remaining ? text.slice(0, remaining) : text;
+        lines.push(clipped);
+        state.bytes += clipped.length;
+    }
+
+    window.addEventListener("error", (event) => {
+        const message = event && event.message ? String(event.message) : "Unhandled sandbox script error.";
+        notifyError([message], message);
+    });
+
+    window.addEventListener("unhandledrejection", (event) => {
+        const reason = event ? event.reason : null;
+        const message = reason && reason.message ? String(reason.message) : String(reason ?? "Unhandled promise rejection.");
+        notifyError([message], message);
+    });
+
+    window.foldsliceCompile = async function foldsliceCompile(source, maxOutputBytes) {
+        const outputLines = [];
+        const logState = { bytes: 0 };
+        const capture = (text) => appendLogLine(outputLines, logState, text);
+
+        try {
+            const scad = await createOpenSCAD({
+                print: capture,
+                printErr: capture,
+                onerror: (err) => {
+                    const detail = err && err.message ? String(err.message) : String(err ?? "");
+                    if (detail.length > 0) {
+                        capture("ERROR: " + detail);
+                    }
+                },
+            });
+
+            const stl = await scad.renderToStl(source);
+            if (typeof stl !== "string") {
+                notifyError(outputLines, "OpenSCAD did not return STL text output.");
+                return;
+            }
+
+            if (stl.length > maxOutputBytes) {
+                window.FoldSliceCadBridge.onOutputLimitExceeded(stl.length, maxOutputBytes);
+                return;
+            }
+
+            const byteLength = textEncoder.encode(stl).length;
+            if (byteLength > maxOutputBytes) {
+                window.FoldSliceCadBridge.onOutputLimitExceeded(byteLength, maxOutputBytes);
+                return;
+            }
+
+            window.FoldSliceCadBridge.onSuccess(stl, JSON.stringify(outputLines));
+        } catch (err) {
+            const detail = err && err.message
+                ? String(err.message)
+                : (err === undefined || err === null ? "OpenSCAD compilation failed." : String(err));
+            notifyError(outputLines, detail);
+        }
+    };
+
+    window.foldsliceReady = true;
+    if (window.FoldSliceCadBridge && typeof window.FoldSliceCadBridge.onReady === "function") {
+        window.FoldSliceCadBridge.onReady();
+    }
+</script>
+</body>
+</html>

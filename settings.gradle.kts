@@ -22,5 +22,6 @@ include(
     ":bambu-3mf",
     ":bambu-lan",
     ":viewport-3d",
+    ":cad-script",
     ":app",
 )

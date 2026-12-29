@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   pull_request:
     branches:
       - main
@@ -63,6 +65,9 @@ jobs:
             spotlessCheck \
             detekt \
             lintDebug \
+            :app:lintRelease \
+            :viewport-3d:lintRelease \
+            :cad-script:lintRelease \
             testDebugUnitTest \
             assembleRelease \
             verify16KbPageAlignment \
@@ -95,7 +100,7 @@ jobs:
   publish-release:
     name: Re-sign (Optional) & Publish GitHub Releases
     needs: verify-and-build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -129,10 +134,23 @@ jobs:
           PROD_KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -n "${PROD_KEYSTORE_B64:-}" ]; then
-            PROD_JKS="${RUNNER_TEMP}/prod.jks"
-            printf '%s' "${PROD_KEYSTORE_B64}" | base64 --decode > "${PROD_JKS}"
-            chmod 600 "${PROD_JKS}"
+          HAS_ALL_SIGNING_SECRETS=true
+          if [ -z "${PROD_KEYSTORE_B64:-}" ] || \
+             [ -z "${PROD_KEYSTORE_PASS:-}" ] || \
+             [ -z "${PROD_KEY_ALIAS:-}" ] || \
+             [ -z "${PROD_KEY_PASS:-}" ]; then
+            HAS_ALL_SIGNING_SECRETS=false
+          fi
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]] && [ "${HAS_ALL_SIGNING_SECRETS}" != "true" ]; then
+            echo "::error::Persistent SIGNING_* secrets are required for tagged v* releases."
+            exit 1
+          fi
+
+          if [ "${HAS_ALL_SIGNING_SECRETS}" = "true" ]; then
+            PROD_KEYSTORE="${RUNNER_TEMP}/prod.p12"
+            printf '%s' "${PROD_KEYSTORE_B64}" | base64 --decode > "${PROD_KEYSTORE}"
+            chmod 600 "${PROD_KEYSTORE}"
 
             if [ -x "${ANDROID_HOME}/build-tools/35.0.0/apksigner" ]; then
               APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
@@ -149,7 +167,7 @@ jobs:
               --v1-signing-enabled false \
               --v2-signing-enabled true \
               --v3-signing-enabled true \
-              --ks "${PROD_JKS}" \
+              --ks "${PROD_KEYSTORE}" \
               --ks-pass env:PROD_KEYSTORE_PASS \
               --ks-key-alias "${PROD_KEY_ALIAS}" \
               --key-pass env:PROD_KEY_PASS \
@@ -162,16 +180,22 @@ jobs:
               sha256sum FoldSlice-1.0.0.apk > SHA256SUMS.txt
               sha256sum -c SHA256SUMS.txt
             )
+          elif [ -n "${PROD_KEYSTORE_B64:-}" ] || \
+               [ -n "${PROD_KEYSTORE_PASS:-}" ] || \
+               [ -n "${PROD_KEY_ALIAS:-}" ] || \
+               [ -n "${PROD_KEY_PASS:-}" ]; then
+            echo "::error::Incomplete SIGNING_* secret configuration; all four SIGNING_* secrets must be set together."
+            exit 1
           else
-            echo "SIGNING_KEYSTORE_BASE64 not configured; retaining verified CI-signed APK."
+            echo "SIGNING_* secrets not configured; retaining verified CI-signed APK."
           fi
 
       - name: Scrub production keystore
         if: always()
         run: |
-          shred -u "${RUNNER_TEMP}/prod.jks" 2>/dev/null || rm -f "${RUNNER_TEMP}/prod.jks"
+          shred -u "${RUNNER_TEMP}/prod.p12" 2>/dev/null || rm -f "${RUNNER_TEMP}/prod.p12"
 
-      - name: Publish commit-tagged and rolling latest GitHub Releases
+      - name: Publish commit-tagged, version-tagged, and rolling latest GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT_SHA: ${{ github.sha }}
@@ -194,8 +218,36 @@ jobs:
               dist/SHA256SUMS.txt \
               --repo "${REPO}" \
               --target "${COMMIT_SHA}" \
+              --latest=false \
               --title "FoldSlice 1.0.0 (${SHORT_SHA})" \
               --notes "${NOTES}"
+          fi
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION_TAG="${GITHUB_REF_NAME}"
+            VERSION_NOTES="FoldSlice release ${VERSION_TAG} from commit ${COMMIT_SHA} (persistent-signed, 16KB page-aligned 64-bit release APK)."
+            if gh release view "${VERSION_TAG}" --repo "${REPO}" >/dev/null 2>&1; then
+              gh release upload "${VERSION_TAG}" \
+                dist/FoldSlice-1.0.0.apk \
+                dist/SHA256SUMS.txt \
+                --repo "${REPO}" \
+                --clobber
+              gh release edit "${VERSION_TAG}" \
+                --repo "${REPO}" \
+                --target "${COMMIT_SHA}" \
+                --latest=false \
+                --title "FoldSlice ${VERSION_TAG}" \
+                --notes "${VERSION_NOTES}"
+            else
+              gh release create "${VERSION_TAG}" \
+                dist/FoldSlice-1.0.0.apk \
+                dist/SHA256SUMS.txt \
+                --repo "${REPO}" \
+                --target "${COMMIT_SHA}" \
+                --latest=false \
+                --title "FoldSlice ${VERSION_TAG}" \
+                --notes "${VERSION_NOTES}"
+            fi
           fi
 
           if gh release view latest --repo "${REPO}" >/dev/null 2>&1; then

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!--
+        Offline OpenSCAD WebAssembly execution requires JavaScript inside WebViewOpenScadCompiler's
+        strictly sandboxed hidden WebView (blockNetworkLoads=true, allowFileAccess=false,
+        allowContentAccess=false, domStorageEnabled=false, CSP default-src 'none', exact two-asset
+        origin allowlist returning HTTP 403 for all other requests). Scoped strictly to this file so
+        SetJavaScriptEnabled remains enforced everywhere else in :cad-script.
+    -->
+    <issue id="SetJavaScriptEnabled">
+        <ignore path="src/main/kotlin/com/foldslice/cadscript/WebViewOpenScadCompiler.kt" />
+    </issue>
+</lint>
