@@ -176,4 +176,64 @@ class RaycasterTest {
 
         assertTrue("Expected unprojected ray to pass through world point (dist=$distanceMm)", abs(distanceMm) < 1e-2)
     }
+
+    @Test
+    fun intersectPlatePlaneZ0HitsForwardForDownwardAndAngledRays() {
+        val straightDown = Ray3D(origin = Vec3(120.0, 80.0, 50.0), direction = Vec3(0.0, 0.0, -1.0))
+        val straightHit = checkNotNull(Raycaster.intersectPlatePlaneZ0(straightDown))
+        assertEquals(120.0, straightHit.x, 1e-6)
+        assertEquals(80.0, straightHit.y, 1e-6)
+
+        val angled = Ray3D(origin = Vec3(10.0, 20.0, 30.0), direction = Vec3(1.0, 2.0, -3.0))
+        val angledHit = checkNotNull(Raycaster.intersectPlatePlaneZ0(angled))
+        assertEquals(20.0, angledHit.x, 1e-6)
+        assertEquals(40.0, angledHit.y, 1e-6)
+
+        val camera = OrbitCamera(initialPrinter = BuiltInPrinters.H2C)
+        val vp = camera.viewProjectionMatrix(aspectRatio = 1.5f)
+        val targetOnPlate = Vec3(210.0, 130.0, 0.0)
+        val ndc = checkNotNull(Mat4.projectWorldToNdc(vp, targetOnPlate))
+        val ray =
+            Raycaster.screenToWorldRay(
+                touchX = ((ndc.x + 1.0) * 0.5 * 1500.0).toFloat(),
+                touchY = ((1.0 - ndc.y) * 0.5 * 1000.0).toFloat(),
+                viewportWidth = 1500,
+                viewportHeight = 1000,
+                viewProjectionMatrix = vp,
+            )
+        val projectedHit = checkNotNull(Raycaster.intersectPlatePlaneZ0(ray))
+        assertEquals(targetOnPlate.x, projectedHit.x, 1e-2)
+        assertEquals(targetOnPlate.y, projectedHit.y, 1e-2)
+    }
+
+    @Test
+    fun intersectPlatePlaneZ0ReturnsNullForParallelUpwardOriginAndNonFiniteRays() {
+        val parallelZero = Ray3D(origin = Vec3(50.0, 50.0, 20.0), direction = Vec3(1.0, 0.0, 0.0))
+        val parallelTiny = Ray3D(origin = Vec3(50.0, 50.0, 20.0), direction = Vec3(1.0, 0.0, -1e-15))
+        val upwardFromAbove = Ray3D(origin = Vec3(50.0, 50.0, 20.0), direction = Vec3(0.0, 0.0, 1.0))
+        val onPlaneOrigin = Ray3D(origin = Vec3(50.0, 50.0, 0.0), direction = Vec3(0.0, 0.0, -1.0))
+        val nonFinite = Ray3D(origin = Vec3(Double.NaN, 0.0, 10.0), direction = Vec3(0.0, 0.0, -1.0))
+
+        assertNull(Raycaster.intersectPlatePlaneZ0(parallelZero))
+        assertNull(Raycaster.intersectPlatePlaneZ0(parallelTiny))
+        assertNull(Raycaster.intersectPlatePlaneZ0(upwardFromAbove))
+        assertNull(Raycaster.intersectPlatePlaneZ0(onPlaneOrigin))
+        assertNull(Raycaster.intersectPlatePlaneZ0(nonFinite))
+    }
+
+    @Test
+    fun clampDraggedPlatePositionRestrictsCoordinatesToPrintableBoundsPlusMargin() {
+        val printer = BuiltInPrinters.H2C
+        val lowClamped = com.foldslice.viewport3d.gl.FoldSliceGlRenderer.clampDraggedPlatePosition(-999.0, -120.0, printer)
+        assertEquals(-50.0, lowClamped.x, 1e-6)
+        assertEquals(-50.0, lowClamped.y, 1e-6)
+
+        val highClamped = com.foldslice.viewport3d.gl.FoldSliceGlRenderer.clampDraggedPlatePosition(999.0, 500.0, printer)
+        assertEquals(printer.printableWidthMm + 50.0, highClamped.x, 1e-6)
+        assertEquals(printer.printableDepthMm + 50.0, highClamped.y, 1e-6)
+
+        val interior = com.foldslice.viewport3d.gl.FoldSliceGlRenderer.clampDraggedPlatePosition(120.0, 140.0, printer)
+        assertEquals(120.0, interior.x, 1e-6)
+        assertEquals(140.0, interior.y, 1e-6)
+    }
 }

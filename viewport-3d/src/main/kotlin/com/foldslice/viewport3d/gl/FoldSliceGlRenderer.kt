@@ -9,11 +9,13 @@ import com.foldslice.slicercore.model.Mesh3D
 import com.foldslice.slicercore.model.PlateObject
 import com.foldslice.slicercore.model.PrinterPreset
 import com.foldslice.slicercore.model.SlicedPlate
+import com.foldslice.slicercore.model.Vec2
 import com.foldslice.viewport3d.Viewport3dDefaults
 import com.foldslice.viewport3d.ViewportThemeMode
 import com.foldslice.viewport3d.math.Mat4
 import com.foldslice.viewport3d.math.ObjectHit
 import com.foldslice.viewport3d.math.OrbitCamera
+import com.foldslice.viewport3d.math.Ray3D
 import com.foldslice.viewport3d.math.Raycaster
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -40,6 +42,8 @@ data class ViewportRenderState(
     val isLayFlatPickMode: Boolean = false,
     val slotColorsHex: Map<Int, String> = emptyMap(),
     val ghostMeshesInToolpathMode: Boolean = true,
+    val colorMode: ToolpathColorMode = ToolpathColorMode.FEATURE_TYPE,
+    val isDragMoveMode: Boolean = false,
 )
 
 /**
@@ -67,9 +71,13 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
     private val meshVbos = mutableMapOf<String, CachedMeshVbo>()
 
     private var uploadedPlateRef: SlicedPlate? = null
+    private var uploadedColorMode: ToolpathColorMode = initialState.colorMode
     private var packedToolpath: PackedToolpathGeometry? = null
     private var toolpathAllVboId: Int = 0
     private var toolpathNoTravelVboId: Int = 0
+
+    private var activeDrag: ActiveObjectDrag? = null
+    private var pendingCancelledDragObjectId: String? = null
 
     private var isSurfaceReady: Boolean = false
 
@@ -86,9 +94,14 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
         plateGeometry = null
         meshVbos.clear()
         uploadedPlateRef = null
+        uploadedColorMode = state.colorMode
         packedToolpath = null
         toolpathAllVboId = 0
         toolpathNoTravelVboId = 0
+        activeDrag?.let { drag ->
+            pendingCancelledDragObjectId = drag.objectId
+            activeDrag = null
+        }
 
         colorProgram = ColorProgram.create()
         meshProgram = MeshProgram.create()
@@ -149,6 +162,12 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
 
         state = newState
 
+        val currentDrag = activeDrag
+        if (currentDrag != null && shouldCancelActiveDrag(currentDrag, newState)) {
+            pendingCancelledDragObjectId = currentDrag.objectId
+            activeDrag = null
+        }
+
         if (printerChanged) {
             camera.fitToPrinter(newState.printer)
         }
@@ -162,10 +181,23 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
             if (objectsChanged) {
                 syncMeshBuffers()
             }
-            if (previous.slicedPlate !== newState.slicedPlate) {
+            if (previous.slicedPlate !== newState.slicedPlate || previous.colorMode != newState.colorMode) {
                 syncToolpathBuffers()
             }
         }
+    }
+
+    fun consumeCancelledDragObjectId(): String? {
+        val id = pendingCancelledDragObjectId
+        pendingCancelledDragObjectId = null
+        return id
+    }
+
+    private fun shouldCancelActiveDrag(drag: ActiveObjectDrag, newState: ViewportRenderState): Boolean {
+        if (!newState.isDragMoveMode || newState.isLayFlatPickMode) {
+            return true
+        }
+        return newState.objects.none { it.id == drag.objectId }
     }
 
     fun orbit(deltaAzimuthRad: Double, deltaElevationRad: Double) {
@@ -195,17 +227,102 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
         if (state.objects.isEmpty()) {
             return null
         }
+        return Raycaster.pickObject(screenRayAt(touchX, touchY), state.objects)
+    }
+
+    internal fun handleDragStart(
+        downX: Float,
+        downY: Float,
+        currentX: Float,
+        currentY: Float,
+        deltaAzimuthRad: Double,
+        deltaElevationRad: Double,
+    ): DragMoveResult? {
+        if (!state.isDragMoveMode || state.isLayFlatPickMode || state.objects.isEmpty()) {
+            activeDrag = null
+            camera.orbit(deltaAzimuthRad, deltaElevationRad)
+            return null
+        }
+        val downRay = screenRayAt(downX, downY)
+        val hit = Raycaster.pickObject(downRay, state.objects)
+        val grabPoint = if (hit != null) Raycaster.intersectPlatePlaneZ0(downRay) else null
+        val targetObj = if (hit != null && grabPoint != null) state.objects.firstOrNull { it.id == hit.objectId } else null
+
+        if (grabPoint == null || targetObj == null) {
+            activeDrag = null
+            camera.orbit(deltaAzimuthRad, deltaElevationRad)
+            return null
+        }
+
+        activeDrag =
+            ActiveObjectDrag(
+                objectId = targetObj.id,
+                grabOffsetX = targetObj.transform.translationX - grabPoint.x,
+                grabOffsetY = targetObj.transform.translationY - grabPoint.y,
+                lastEmittedX = targetObj.transform.translationX,
+                lastEmittedY = targetObj.transform.translationY,
+            )
+        return updateActiveDragPosition(currentX, currentY)
+    }
+
+    internal fun handleDragMove(currentX: Float, currentY: Float, deltaAzimuthRad: Double, deltaElevationRad: Double): DragMoveResult? {
+        if (activeDrag == null) {
+            camera.orbit(deltaAzimuthRad, deltaElevationRad)
+            return null
+        }
+        return updateActiveDragPosition(currentX, currentY)
+    }
+
+    internal fun handleDragEnd(): String? {
+        val finishedId = activeDrag?.objectId ?: return null
+        activeDrag = null
+        preparedObjects = prepareObjectDraws(state)
+        return finishedId
+    }
+
+    private fun screenRayAt(touchX: Float, touchY: Float): Ray3D {
         val aspectRatio = viewportWidth.toFloat() / viewportHeight.toFloat()
         val viewProj = camera.viewProjectionMatrix(aspectRatio)
-        val ray =
-            Raycaster.screenToWorldRay(
-                touchX = touchX,
-                touchY = touchY,
-                viewportWidth = viewportWidth,
-                viewportHeight = viewportHeight,
-                viewProjectionMatrix = viewProj,
-            )
-        return Raycaster.pickObject(ray, state.objects)
+        return Raycaster.screenToWorldRay(
+            touchX = touchX,
+            touchY = touchY,
+            viewportWidth = viewportWidth,
+            viewportHeight = viewportHeight,
+            viewProjectionMatrix = viewProj,
+        )
+    }
+
+    private fun updateActiveDragPosition(screenX: Float, screenY: Float): DragMoveResult? {
+        val drag = activeDrag ?: return null
+        val hitPoint = Raycaster.intersectPlatePlaneZ0(screenRayAt(screenX, screenY)) ?: return null
+        val clamped = clampDraggedPlatePosition(hitPoint.x + drag.grabOffsetX, hitPoint.y + drag.grabOffsetY, state.printer)
+        if (clamped.x == drag.lastEmittedX && clamped.y == drag.lastEmittedY) {
+            return null
+        }
+        drag.lastEmittedX = clamped.x
+        drag.lastEmittedY = clamped.y
+
+        // Update the cached draw transform immediately so dragging tracks smoothly even before Compose recomposes.
+        val sourceObj = state.objects.firstOrNull { it.id == drag.objectId }
+        if (sourceObj != null) {
+            val previewObj = sourceObj.copy(transform = sourceObj.transform.copy(translationX = clamped.x, translationY = clamped.y))
+            val modelMatrix = previewObj.transform.toColumnMajorFloatMatrix()
+            val normalMatrix = Mat4.normalMatrix3x3(modelMatrix)
+            val isOutOfBounds = isObjectOutOfBounds(previewObj, state.printer, state.hotendMode)
+            preparedObjects =
+                preparedObjects.map { draw ->
+                    if (draw.objectId == drag.objectId) {
+                        draw.copy(
+                            modelMatrix = modelMatrix,
+                            normalMatrix = normalMatrix,
+                            isOutOfBounds = isOutOfBounds,
+                        )
+                    } else {
+                        draw
+                    }
+                }
+        }
+        return DragMoveResult(objectId = drag.objectId, newX = clamped.x, newY = clamped.y)
     }
 
     private fun drawBuildPlateAndZones(viewProj: FloatArray) {
@@ -440,7 +557,8 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
 
     private fun syncToolpathBuffers() {
         val nextPlate = state.slicedPlate
-        if (nextPlate === uploadedPlateRef) {
+        val nextColorMode = state.colorMode
+        if (nextPlate === uploadedPlateRef && nextColorMode == uploadedColorMode) {
             return
         }
         if (toolpathAllVboId != 0) {
@@ -453,11 +571,12 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
         }
         packedToolpath = null
         uploadedPlateRef = nextPlate
+        uploadedColorMode = nextColorMode
 
         if (nextPlate == null) {
             return
         }
-        val packed = ToolpathBufferBuilder.build(nextPlate)
+        val packed = ToolpathBufferBuilder.build(nextPlate, nextColorMode)
         packedToolpath = packed
         if (packed.vertexData.isNotEmpty()) {
             toolpathAllVboId = uploadStaticFloatBuffer(packed.vertexData)
@@ -473,7 +592,7 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
             val modelMatrix = obj.transform.toColumnMajorFloatMatrix()
             val normalMatrix = Mat4.normalMatrix3x3(modelMatrix)
             val hex = renderState.slotColorsHex[obj.amsSlot1Based] ?: slotDefaults[obj.amsSlot1Based] ?: DEFAULT_MESH_HEX
-            val isOutOfBounds = !obj.worldBounds().isWithin(renderState.printer, renderState.hotendMode)
+            val isOutOfBounds = isObjectOutOfBounds(obj, renderState.printer, renderState.hotendMode)
             PreparedObjectDraw(
                 objectId = obj.id,
                 modelMatrix = modelMatrix,
@@ -632,7 +751,35 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
         private fun defaultSlotHexMap(): Map<Int, String> =
             BuiltInFilaments.defaultAmsSlots().associate { it.slot1Based to it.resolvedColorHex() }
 
-        private fun buildBuildPlateGeometry(
+        internal const val DRAG_OUTSIDE_MARGIN_MM: Double = 50.0
+
+        internal fun computeDualNozzleZones(printer: PrinterPreset): DualNozzleZones {
+            val width = printer.printableWidthMm
+            val dualBounds = printer.effectivePrintableBounds(HotendMode.DUAL)
+            val rightBounds = printer.effectivePrintableBounds(HotendMode.RIGHT)
+            val overlapStartX = dualBounds.min.x.coerceIn(0.0, width)
+            val overlapEndX = dualBounds.max.x.coerceIn(overlapStartX, width)
+            val rightEndX = rightBounds.max.x.coerceIn(overlapStartX, width)
+            return DualNozzleZones(
+                leftOnlyEndX = overlapStartX.toFloat(),
+                overlapStartX = overlapStartX.toFloat(),
+                overlapEndX = overlapEndX.toFloat(),
+                rightEndX = rightEndX.toFloat(),
+                envelopeRightX = width.toFloat(),
+            )
+        }
+
+        internal fun isObjectOutOfBounds(obj: PlateObject, printer: PrinterPreset, hotendMode: HotendMode): Boolean {
+            val objectBounds = printer.effectiveBoundsForHotendIndex(obj.hotendIndex, hotendMode)
+            return !obj.worldBounds().isWithin(objectBounds)
+        }
+
+        internal fun clampDraggedPlatePosition(rawX: Double, rawY: Double, printer: PrinterPreset): Vec2 = Vec2(
+            x = rawX.coerceIn(-DRAG_OUTSIDE_MARGIN_MM, printer.printableWidthMm + DRAG_OUTSIDE_MARGIN_MM),
+            y = rawY.coerceIn(-DRAG_OUTSIDE_MARGIN_MM, printer.printableDepthMm + DRAG_OUTSIDE_MARGIN_MM),
+        )
+
+        internal fun buildBuildPlateGeometry(
             printer: PrinterPreset,
             theme: ViewportThemeMode,
             hotendMode: HotendMode,
@@ -650,23 +797,43 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
             // Base build plate quad (left nozzle / standard plate)
             opaqueTris.appendQuadXY(0.0f, width, 0.0f, depth, PLATE_Z_MM, palette.plateColor)
 
-            // Dual-nozzle overlap, left-only & right-reach zone cues (e.g., H2C/H2D)
+            // Dual-nozzle overlap, left-only & right-reach zone cues clamped strictly to printableWidthMm
+            val zones = computeDualNozzleZones(printer)
             if (printer.isDualNozzle) {
-                val overlapStartX = printer.dualOverlapOffsetXMm.toFloat()
-                val overlapEndX = (printer.dualOverlapOffsetXMm + printer.dualOverlapWidthMm).toFloat()
-                val rightEndX = (printer.dualOverlapOffsetXMm + printer.rightNozzleWidthMm).toFloat()
-
-                if (overlapStartX > GRID_EPSILON_MM) {
-                    overlayTris.appendQuadXY(0.0f, overlapStartX, 0.0f, depth, ZONE_Z_MM, palette.leftOnlyZoneColor)
+                if (zones.leftOnlyEndX > GRID_EPSILON_MM) {
+                    overlayTris.appendQuadXY(0.0f, zones.leftOnlyEndX, 0.0f, depth, ZONE_Z_MM, palette.leftOnlyZoneColor)
                 }
-                if (overlapEndX > overlapStartX + GRID_EPSILON_MM) {
-                    overlayTris.appendQuadXY(overlapStartX, overlapEndX, 0.0f, depth, ZONE_Z_MM, palette.dualOverlapZoneColor)
-                    accentLines.appendLine(overlapStartX, 0.0f, BORDER_Z_MM, overlapStartX, depth, BORDER_Z_MM, palette.dualBorderColor)
-                    accentLines.appendLine(overlapEndX, 0.0f, BORDER_Z_MM, overlapEndX, depth, BORDER_Z_MM, palette.dualBorderColor)
+                if (zones.overlapEndX > zones.overlapStartX + GRID_EPSILON_MM) {
+                    overlayTris.appendQuadXY(
+                        zones.overlapStartX,
+                        zones.overlapEndX,
+                        0.0f,
+                        depth,
+                        ZONE_Z_MM,
+                        palette.dualOverlapZoneColor,
+                    )
+                    accentLines.appendLine(
+                        zones.overlapStartX,
+                        0.0f,
+                        BORDER_Z_MM,
+                        zones.overlapStartX,
+                        depth,
+                        BORDER_Z_MM,
+                        palette.dualBorderColor,
+                    )
+                    accentLines.appendLine(
+                        zones.overlapEndX,
+                        0.0f,
+                        BORDER_Z_MM,
+                        zones.overlapEndX,
+                        depth,
+                        BORDER_Z_MM,
+                        palette.dualBorderColor,
+                    )
                 }
-                if (rightEndX > width + GRID_EPSILON_MM) {
-                    overlayTris.appendQuadXY(width, rightEndX, 0.0f, depth, ZONE_Z_MM, palette.rightReachZoneColor)
-                    accentLines.appendRectXY(width, rightEndX, 0.0f, depth, BORDER_Z_MM, palette.rightReachBorderColor)
+                if (zones.rightEndX > zones.overlapEndX + GRID_EPSILON_MM) {
+                    overlayTris.appendQuadXY(zones.overlapEndX, zones.rightEndX, 0.0f, depth, ZONE_Z_MM, palette.rightReachZoneColor)
+                    accentLines.appendRectXY(zones.overlapEndX, zones.rightEndX, 0.0f, depth, BORDER_Z_MM, palette.rightReachBorderColor)
                 }
             }
 
@@ -674,14 +841,8 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
             appendGridLines(thinLines, width, depth, Viewport3dDefaults.BUILD_PLATE_MINOR_GRID_MM, MINOR_GRID_Z_MM, palette.minorGridColor)
             appendGridLines(thinLines, width, depth, Viewport3dDefaults.BUILD_PLATE_MAJOR_GRID_MM, MAJOR_GRID_Z_MM, palette.majorGridColor)
 
-            // Subtle build volume envelope wireframe
-            val envelopeRight =
-                if (printer.isDualNozzle) {
-                    maxOf(width, (printer.dualOverlapOffsetXMm + printer.rightNozzleWidthMm).toFloat())
-                } else {
-                    width
-                }
-            appendBuildVolumeWireframe(thinLines, 0.0f, envelopeRight, 0.0f, depth, height, palette.volumeFrameColor)
+            // Subtle build volume envelope wireframe clamped to printable plate width
+            appendBuildVolumeWireframe(thinLines, 0.0f, zones.envelopeRightX, 0.0f, depth, height, palette.volumeFrameColor)
 
             // Active hotend printable bounds highlight
             val activeBounds = printer.effectivePrintableBounds(hotendMode)
@@ -770,7 +931,25 @@ class FoldSliceGlRenderer(initialState: ViewportRenderState = ViewportRenderStat
     }
 }
 
-private data class PackedPlateGeometry(
+internal data class DualNozzleZones(
+    val leftOnlyEndX: Float,
+    val overlapStartX: Float,
+    val overlapEndX: Float,
+    val rightEndX: Float,
+    val envelopeRightX: Float,
+)
+
+internal data class DragMoveResult(val objectId: String, val newX: Double, val newY: Double)
+
+private data class ActiveObjectDrag(
+    val objectId: String,
+    val grabOffsetX: Double,
+    val grabOffsetY: Double,
+    var lastEmittedX: Double,
+    var lastEmittedY: Double,
+)
+
+internal data class PackedPlateGeometry(
     val vertexData: FloatArray,
     val opaqueTriangleStart: Int,
     val opaqueTriangleVertexCount: Int,

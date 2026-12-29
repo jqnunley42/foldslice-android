@@ -28,6 +28,8 @@ class FoldSliceGlSurfaceView(context: Context) : GLSurfaceView(context) {
 
     private var onObjectSelected: (String?) -> Unit = {}
     private var onFacePickedForLayFlat: (objectId: String, triangleIndex: Int) -> Unit = { _, _ -> }
+    private var onObjectDraggedOnPlate: (objectId: String, newX: Double, newY: Double) -> Unit = { _, _, _ -> }
+    private var onObjectDragFinished: (objectId: String) -> Unit = {}
 
     init {
         setEGLContextClientVersion(GLES_MAJOR_VERSION)
@@ -83,18 +85,88 @@ class FoldSliceGlSurfaceView(context: Context) : GLSurfaceView(context) {
                             }
                         }
                     }
+
+                    override fun onDragStart(
+                        downX: Float,
+                        downY: Float,
+                        currentX: Float,
+                        currentY: Float,
+                        deltaAzimuthRad: Double,
+                        deltaElevationRad: Double,
+                    ) {
+                        queueEvent {
+                            val move =
+                                renderer.handleDragStart(
+                                    downX = downX,
+                                    downY = downY,
+                                    currentX = currentX,
+                                    currentY = currentY,
+                                    deltaAzimuthRad = deltaAzimuthRad,
+                                    deltaElevationRad = deltaElevationRad,
+                                )
+                            if (move != null) {
+                                post {
+                                    onObjectDraggedOnPlate(move.objectId, move.newX, move.newY)
+                                }
+                            }
+                            requestRender()
+                        }
+                    }
+
+                    override fun onDragMove(screenX: Float, screenY: Float, deltaAzimuthRad: Double, deltaElevationRad: Double) {
+                        queueEvent {
+                            val move =
+                                renderer.handleDragMove(
+                                    currentX = screenX,
+                                    currentY = screenY,
+                                    deltaAzimuthRad = deltaAzimuthRad,
+                                    deltaElevationRad = deltaElevationRad,
+                                )
+                            if (move != null) {
+                                post {
+                                    onObjectDraggedOnPlate(move.objectId, move.newX, move.newY)
+                                }
+                            }
+                            requestRender()
+                        }
+                    }
+
+                    override fun onDragEnd() {
+                        queueEvent {
+                            val finishedId = renderer.handleDragEnd()
+                            if (finishedId != null) {
+                                post {
+                                    onObjectDragFinished(finishedId)
+                                }
+                                requestRender()
+                            }
+                        }
+                    }
                 },
             )
     }
 
-    fun setCallbacks(onObjectSelected: (String?) -> Unit, onFacePickedForLayFlat: (objectId: String, triangleIndex: Int) -> Unit) {
+    fun setCallbacks(
+        onObjectSelected: (String?) -> Unit,
+        onFacePickedForLayFlat: (objectId: String, triangleIndex: Int) -> Unit,
+        onObjectDraggedOnPlate: (objectId: String, newX: Double, newY: Double) -> Unit = { _, _, _ -> },
+        onObjectDragFinished: (objectId: String) -> Unit = {},
+    ) {
         this.onObjectSelected = onObjectSelected
         this.onFacePickedForLayFlat = onFacePickedForLayFlat
+        this.onObjectDraggedOnPlate = onObjectDraggedOnPlate
+        this.onObjectDragFinished = onObjectDragFinished
     }
 
     fun updateRenderState(state: ViewportRenderState) {
         queueEvent {
             renderer.updateState(state)
+            val cancelledDragId = renderer.consumeCancelledDragObjectId()
+            if (cancelledDragId != null) {
+                post {
+                    onObjectDragFinished(cancelledDragId)
+                }
+            }
             requestRender()
         }
     }

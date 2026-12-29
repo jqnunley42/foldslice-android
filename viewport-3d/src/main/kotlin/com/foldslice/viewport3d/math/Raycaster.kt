@@ -4,6 +4,7 @@ import com.foldslice.slicercore.model.BoundingBox3
 import com.foldslice.slicercore.model.PlateObject
 import com.foldslice.slicercore.model.Transform3D
 import com.foldslice.slicercore.model.Triangle
+import com.foldslice.slicercore.model.Vec2
 import com.foldslice.slicercore.model.Vec3
 import kotlin.math.abs
 
@@ -91,6 +92,30 @@ object Raycaster {
         }
 
         return bestHit
+    }
+
+    /**
+     * Intersects [ray] with the build-plate plane `Z = 0`.
+     * Returns the exact `(x, y)` intersection when [ray] hits forward (`t > 0.0`),
+     * or `null` if the ray is parallel to the plane, points away, starts on `Z = 0`, or is non-finite.
+     */
+    fun intersectPlatePlaneZ0(ray: Ray3D): Vec2? {
+        if (!ray.origin.isFinite || !ray.direction.isFinite) {
+            return null
+        }
+        if (abs(ray.direction.z) <= PARALLEL_EPSILON) {
+            return null
+        }
+        val t = -ray.origin.z / ray.direction.z
+        if (!t.isFinite() || t <= 0.0) {
+            return null
+        }
+        val point =
+            Vec2(
+                x = ray.origin.x + ray.direction.x * t,
+                y = ray.origin.y + ray.direction.y * t,
+            )
+        return if (point.isFinite) point else null
     }
 
     private fun findClosestHitOnObject(unitRay: Ray3D, obj: PlateObject, currentBestDistanceMm: Double): ObjectHit? {

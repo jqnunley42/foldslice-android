@@ -7,7 +7,8 @@ import android.view.ViewConfiguration
 import kotlin.math.hypot
 
 /**
- * Callbacks emitted by [ViewportGestureDetector] for camera navigation and raycast picking.
+ * Callbacks emitted by [ViewportGestureDetector] for camera navigation, raycast picking,
+ * and optional 1-finger on-bed object dragging.
  */
 interface ViewportGestureListener {
     fun onOrbit(deltaAzimuthRad: Double, deltaElevationRad: Double)
@@ -19,11 +20,22 @@ interface ViewportGestureListener {
     fun onDoubleTapReset()
 
     fun onSingleTap(screenX: Float, screenY: Float)
+
+    fun onDragStart(downX: Float, downY: Float, currentX: Float, currentY: Float, deltaAzimuthRad: Double, deltaElevationRad: Double) {
+        onOrbit(deltaAzimuthRad, deltaElevationRad)
+    }
+
+    fun onDragMove(screenX: Float, screenY: Float, deltaAzimuthRad: Double, deltaElevationRad: Double) {
+        onOrbit(deltaAzimuthRad, deltaElevationRad)
+    }
+
+    fun onDragEnd() = Unit
 }
 
 /**
  * Multi-touch gesture controller supporting foldable screens and phones:
- * - 1-finger drag orbits the turntable camera.
+ * - 1-finger drag dispatches drag-start/move/end events so callers can either drag a raycast-hit
+ *   object across the build plate or orbit the turntable camera seamlessly.
  * - 2-finger pinch simultaneously zooms and pans along the build-plate `XY` plane.
  * - Double-tap resets to the isometric printer-fitted camera pose.
  * - Confirmed single-tap emits exact screen coordinates for object selection or Lay Flat face picking.
@@ -32,9 +44,11 @@ class ViewportGestureDetector(context: Context, private val listener: ViewportGe
     private val touchSlopPx: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     private var activeSinglePointerId: Int = MotionEvent.INVALID_POINTER_ID
+    private var downSingleX: Float = 0.0f
+    private var downSingleY: Float = 0.0f
     private var lastSingleX: Float = 0.0f
     private var lastSingleY: Float = 0.0f
-    private var isDraggingOrbit: Boolean = false
+    private var isDraggingSingleFinger: Boolean = false
 
     private var hadMultiTouch: Boolean = false
     private var prevMultiSpanPx: Float = 0.0f
@@ -94,6 +108,10 @@ class ViewportGestureDetector(context: Context, private val listener: ViewportGe
                 if (!hadMultiTouch) {
                     tapDetector.onTouchEvent(event)
                 }
+                if (isDraggingSingleFinger) {
+                    isDraggingSingleFinger = false
+                    listener.onDragEnd()
+                }
                 resetGestureState()
             }
         }
@@ -102,16 +120,21 @@ class ViewportGestureDetector(context: Context, private val listener: ViewportGe
 
     private fun handleActionDown(event: MotionEvent) {
         hadMultiTouch = false
-        isDraggingOrbit = false
+        isDraggingSingleFinger = false
         activeSinglePointerId = event.getPointerId(0)
-        lastSingleX = event.getX(0)
-        lastSingleY = event.getY(0)
+        downSingleX = event.getX(0)
+        downSingleY = event.getY(0)
+        lastSingleX = downSingleX
+        lastSingleY = downSingleY
         prevMultiSpanPx = 0.0f
     }
 
     private fun handlePointerDown(event: MotionEvent) {
         hadMultiTouch = true
-        isDraggingOrbit = false
+        if (isDraggingSingleFinger) {
+            isDraggingSingleFinger = false
+            listener.onDragEnd()
+        }
         if (event.pointerCount >= 2) {
             captureMultiTouchAnchor(event)
         }
@@ -138,21 +161,36 @@ class ViewportGestureDetector(context: Context, private val listener: ViewportGe
         val dx = currentX - lastSingleX
         val dy = currentY - lastSingleY
 
-        if (!isDraggingOrbit) {
+        // Dragging right rotates camera eye left (-az) so model turns right with the finger.
+        // Dragging down raises camera elevation (+el) so the top face tilts toward the viewer.
+        val deltaAzimuthRad = -dx.toDouble() * ORBIT_RAD_PER_PX
+        val deltaElevationRad = dy.toDouble() * ORBIT_RAD_PER_PX
+
+        if (!isDraggingSingleFinger) {
             if (hypot(dx, dy) < touchSlopPx) {
                 return
             }
-            isDraggingOrbit = true
+            isDraggingSingleFinger = true
+            lastSingleX = currentX
+            lastSingleY = currentY
+            listener.onDragStart(
+                downX = downSingleX,
+                downY = downSingleY,
+                currentX = currentX,
+                currentY = currentY,
+                deltaAzimuthRad = deltaAzimuthRad,
+                deltaElevationRad = deltaElevationRad,
+            )
+            return
         }
 
         lastSingleX = currentX
         lastSingleY = currentY
-
-        // Dragging right rotates camera eye left (-az) so model turns right with the finger.
-        // Dragging down raises camera elevation (+el) so the top face tilts toward the viewer.
-        listener.onOrbit(
-            deltaAzimuthRad = -dx.toDouble() * ORBIT_RAD_PER_PX,
-            deltaElevationRad = dy.toDouble() * ORBIT_RAD_PER_PX,
+        listener.onDragMove(
+            screenX = currentX,
+            screenY = currentY,
+            deltaAzimuthRad = deltaAzimuthRad,
+            deltaElevationRad = deltaElevationRad,
         )
     }
 
@@ -219,7 +257,7 @@ class ViewportGestureDetector(context: Context, private val listener: ViewportGe
 
     private fun resetGestureState() {
         activeSinglePointerId = MotionEvent.INVALID_POINTER_ID
-        isDraggingOrbit = false
+        isDraggingSingleFinger = false
         hadMultiTouch = false
         prevMultiSpanPx = 0.0f
     }

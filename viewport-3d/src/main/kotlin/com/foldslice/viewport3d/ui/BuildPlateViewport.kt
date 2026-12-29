@@ -23,6 +23,7 @@ import com.foldslice.slicercore.model.SlicedPlate
 import com.foldslice.viewport3d.Viewport3dDefaults
 import com.foldslice.viewport3d.ViewportThemeMode
 import com.foldslice.viewport3d.gl.FoldSliceGlSurfaceView
+import com.foldslice.viewport3d.gl.ToolpathColorMode
 import com.foldslice.viewport3d.gl.ViewportRenderState
 
 /**
@@ -50,11 +51,17 @@ fun BuildPlateViewport(
     ghostMeshesInToolpathMode: Boolean = true,
     resetCameraTrigger: Int = 0,
     contentDescription: String = "3D Build Plate Viewport",
+    colorMode: ToolpathColorMode = ToolpathColorMode.FEATURE_TYPE,
+    isDragMoveMode: Boolean = false,
+    onObjectDraggedOnPlate: (objectId: String, newX: Double, newY: Double) -> Unit = { _, _, _ -> },
+    onObjectDragFinished: (objectId: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnObjectSelected by rememberUpdatedState(onObjectSelected)
     val currentOnFacePickedForLayFlat by rememberUpdatedState(onFacePickedForLayFlat)
+    val currentOnObjectDraggedOnPlate by rememberUpdatedState(onObjectDraggedOnPlate)
+    val currentOnObjectDragFinished by rememberUpdatedState(onObjectDragFinished)
 
     val glSurfaceView =
         remember(context) {
@@ -85,6 +92,8 @@ fun BuildPlateViewport(
             isLayFlatPickMode,
             slotColorsHex,
             ghostMeshesInToolpathMode,
+            colorMode,
+            isDragMoveMode,
         ) {
             ViewportRenderState(
                 printer = printer,
@@ -101,6 +110,8 @@ fun BuildPlateViewport(
                 isLayFlatPickMode = isLayFlatPickMode,
                 slotColorsHex = slotColorsHex,
                 ghostMeshesInToolpathMode = ghostMeshesInToolpathMode,
+                colorMode = colorMode,
+                isDragMoveMode = isDragMoveMode,
             )
         }
 
@@ -135,6 +146,12 @@ fun BuildPlateViewport(
                     onFacePickedForLayFlat = { objectId, triangleIndex ->
                         currentOnFacePickedForLayFlat(objectId, triangleIndex)
                     },
+                    onObjectDraggedOnPlate = { objectId, newX, newY ->
+                        currentOnObjectDraggedOnPlate(objectId, newX, newY)
+                    },
+                    onObjectDragFinished = { objectId ->
+                        currentOnObjectDragFinished(objectId)
+                    },
                 )
                 updateRenderState(renderState)
             }
@@ -144,6 +161,12 @@ fun BuildPlateViewport(
                 onObjectSelected = { objectId -> currentOnObjectSelected(objectId) },
                 onFacePickedForLayFlat = { objectId, triangleIndex ->
                     currentOnFacePickedForLayFlat(objectId, triangleIndex)
+                },
+                onObjectDraggedOnPlate = { objectId, newX, newY ->
+                    currentOnObjectDraggedOnPlate(objectId, newX, newY)
+                },
+                onObjectDragFinished = { objectId ->
+                    currentOnObjectDragFinished(objectId)
                 },
             )
             view.updateRenderState(renderState)

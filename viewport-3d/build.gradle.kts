@@ -24,7 +24,9 @@ android {
 
     lint {
         abortOnError = true
+        warningsAsErrors = true
         checkReleaseBuilds = true
+        disable += setOf("GradleDependency", "AndroidGradlePluginVersion")
     }
 }
 
