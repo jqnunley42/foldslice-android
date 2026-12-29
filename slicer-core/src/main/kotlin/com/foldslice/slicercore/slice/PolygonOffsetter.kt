@@ -7,13 +7,13 @@ private const val DEFAULT_MITER_LIMIT: Double = 2.5
 private const val MIN_EDGE_LENGTH_MM: Double = 1e-6
 private const val MIN_OFFSET_AREA_MM2: Double = 0.02
 private const val OFFSET_EPSILON_MM: Double = 1e-7
-private const val SDF_MIN_STEP_MM: Double = 0.08
-private const val SDF_MAX_GRID_DIM: Int = 180
-private const val SDF_CLEARANCE_RATIO: Double = 0.75
+private const val CLEARANCE_CHECK_RATIO: Double = 0.92
 
 /**
  * Miter-limited 2D polygon offsetter supporting both outward expansion (`deltaMm > 0`)
- * and inward erosion (`deltaMm < 0`) with self-intersection checks and SDF marching-squares fallback.
+ * and inward erosion (`deltaMm < 0`) with a fast raw-miter path for simple shapes and
+ * exact integer-scaled arrangement clipping via [IntegerPolygonClipper] for self-intersections,
+ * thin-wall collapse, hole merges, and concave splits.
  *
  * Convention:
  * - Outer polygons wind CCW (`signedArea > 0`).
@@ -40,7 +40,7 @@ object PolygonOffsetter {
             return listOf(cleaned)
         }
 
-        return offsetSinglePolygonViaSdf(poly, deltaMm, origArea > 0.0)
+        return IntegerPolygonClipper.offsetPolygonExact(poly, deltaMm, origArea > 0.0, miterLimit)
     }
 
     private fun isValidRawOffset(candidate: List<Vec2>, original: List<Vec2>, origArea: Double, deltaMm: Double): Boolean {
@@ -62,24 +62,38 @@ object PolygonOffsetter {
         val cwHoles = region.holes.map { Polygon2D.ensureWinding(it, ccw = false) }
         val normalized = PolygonRegion2D(outer = ccwOuter, holes = cwHoles)
 
-        val offsetOuters = offsetPolygon(ccwOuter, deltaMm, miterLimit)
-        if (offsetOuters.isEmpty()) {
-            return emptyList()
-        }
-        val offsetHoles = cwHoles.flatMap { hole -> offsetPolygon(hole, deltaMm, miterLimit) }
+        val rawOuter = Polygon2D.removeNearDuplicates(buildRawMiterOffset(ccwOuter, deltaMm, miterLimit))
+        val origOuterArea = Polygon2D.signedArea(ccwOuter)
+        val outerFastValid = isValidRawOffset(rawOuter, ccwOuter, origOuterArea, deltaMm)
 
-        if (offsetOuters.size == 1 &&
-            !holesCollideOrEscape(offsetOuters[0], offsetHoles)
-        ) {
-            return listOf(
-                PolygonRegion2D(
-                    outer = Polygon2D.ensureWinding(offsetOuters[0], ccw = true),
-                    holes = offsetHoles.map { Polygon2D.ensureWinding(it, ccw = false) },
-                ),
-            )
+        if (outerFastValid && cwHoles.isEmpty()) {
+            return listOf(PolygonRegion2D(outer = Polygon2D.ensureWinding(rawOuter, ccw = true)))
         }
 
-        return offsetRegionViaSdf(normalized, deltaMm)
+        if (outerFastValid) {
+            val fastHoles = ArrayList<List<Vec2>>(cwHoles.size)
+            var allHolesFastValid = true
+            for (hole in cwHoles) {
+                val origHoleArea = Polygon2D.signedArea(hole)
+                val rawHole = Polygon2D.removeNearDuplicates(buildRawMiterOffset(hole, deltaMm, miterLimit))
+                if (isValidRawOffset(rawHole, hole, origHoleArea, deltaMm)) {
+                    fastHoles += Polygon2D.ensureWinding(rawHole, ccw = false)
+                } else {
+                    allHolesFastValid = false
+                    break
+                }
+            }
+            if (allHolesFastValid && !holesCollideOrEscape(rawOuter, fastHoles)) {
+                return listOf(
+                    PolygonRegion2D(
+                        outer = Polygon2D.ensureWinding(rawOuter, ccw = true),
+                        holes = fastHoles,
+                    ),
+                )
+            }
+        }
+
+        return IntegerPolygonClipper.offsetRegionExact(normalized, deltaMm, miterLimit)
     }
 
     fun offsetRegions(regions: List<PolygonRegion2D>, deltaMm: Double, miterLimit: Double = DEFAULT_MITER_LIMIT): List<PolygonRegion2D> {
@@ -130,15 +144,15 @@ object PolygonOffsetter {
                     null
                 }
 
-            val isConvexTurn = (deltaMm > 0.0 && cross < 0.0) || (deltaMm < 0.0 && cross > 0.0)
+            val isConvexExpand = (deltaMm > 0.0 && cross > 0.0) || (deltaMm < 0.0 && cross < 0.0)
             if (miterPoint != null && miterPoint.isFinite && miterPoint.distanceTo(v) <= maxMiterDist) {
                 result += miterPoint
-            } else if (isConvexTurn) {
+            } else if (isConvexExpand) {
                 result += v + nPrev * deltaMm
                 result += v + nCurr * deltaMm
             } else if (miterPoint != null && miterPoint.isFinite) {
-                val dir = (miterPoint - v).normalized()
-                result += v + dir * maxMiterDist
+                // Reject fast-path on sharp concave spikes exceeding miterLimit so exact solver handles cleanly.
+                result += miterPoint
             } else {
                 result += v + nCurr * deltaMm
             }
@@ -147,7 +161,7 @@ object PolygonOffsetter {
     }
 
     private fun satisfiesDistanceConstraint(candidate: List<Vec2>, original: List<Vec2>, deltaMm: Double, isOuterCcw: Boolean): Boolean {
-        val minAllowed = abs(deltaMm) * SDF_CLEARANCE_RATIO
+        val minAllowed = abs(deltaMm) * CLEARANCE_CHECK_RATIO
         val expectInside = if (isOuterCcw) deltaMm < 0.0 else deltaMm > 0.0
         for (i in candidate.indices) {
             val a = candidate[i]
@@ -208,53 +222,5 @@ object PolygonOffsetter {
             }
         }
         return false
-    }
-
-    private fun offsetSinglePolygonViaSdf(poly: List<Vec2>, deltaMm: Double, isOuterCcw: Boolean): List<List<Vec2>> {
-        val pad = maxOf(abs(deltaMm) * 1.5, 0.5)
-        val bounds = Polygon2D.polygonBounds(poly).expanded(pad)
-        val step = maxOf(abs(deltaMm) * 0.25, SDF_MIN_STEP_MM)
-        val segments =
-            MarchingSquares.extractIsoSegments(
-                bounds = bounds,
-                stepMm = step,
-                maxGridDimension = SDF_MAX_GRID_DIM,
-                isoValue = deltaMm,
-            ) { x, y ->
-                val p = Vec2(x, y)
-                val dist = Polygon2D.distanceToPolygonBoundary(p, poly)
-                val inside = Polygon2D.pointInPolygon(p, poly)
-                if (isOuterCcw) {
-                    if (inside) -dist else dist
-                } else {
-                    if (inside) dist else -dist
-                }
-            }
-        val (loops, _) = MarchingSquares.stitchSegmentsToPolylines(segments)
-        return loops
-            .map { Polygon2D.simplifyRdpClosed(it, toleranceMm = step * 0.2) }
-            .filter { it.size >= 3 && abs(Polygon2D.signedArea(it)) >= MIN_OFFSET_AREA_MM2 }
-            .map { Polygon2D.ensureWinding(it, ccw = isOuterCcw) }
-    }
-
-    private fun offsetRegionViaSdf(region: PolygonRegion2D, deltaMm: Double): List<PolygonRegion2D> {
-        val pad = maxOf(abs(deltaMm) * 1.5, 0.5)
-        val bounds = region.bounds.expanded(pad)
-        val step = maxOf(abs(deltaMm) * 0.25, SDF_MIN_STEP_MM)
-        val segments =
-            MarchingSquares.extractIsoSegments(
-                bounds = bounds,
-                stepMm = step,
-                maxGridDimension = SDF_MAX_GRID_DIM,
-                isoValue = deltaMm,
-            ) { x, y ->
-                Polygon2D.signedDistanceToRegion(Vec2(x, y), region)
-            }
-        val (loops, _) = MarchingSquares.stitchSegmentsToPolylines(segments)
-        val simplified =
-            loops
-                .map { Polygon2D.simplifyRdpClosed(it, toleranceMm = step * 0.2) }
-                .filter { it.size >= 3 && abs(Polygon2D.signedArea(it)) >= MIN_OFFSET_AREA_MM2 }
-        return Polygon2D.buildRegionsFromContours(simplified)
     }
 }

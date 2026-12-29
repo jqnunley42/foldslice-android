@@ -86,6 +86,7 @@ enum class SeamPosition(val displayName: String) {
     BACK("Back"),
     RANDOM("Random"),
     NEAREST("Nearest"),
+    SCARF("Scarf Joint"),
 }
 
 @Serializable
@@ -105,7 +106,10 @@ enum class SettingKey(val displayName: String) {
     TOP_SURFACE_LINE_WIDTH_MM("Top Surface Line Width"),
     SPARSE_INFILL_LINE_WIDTH_MM("Sparse Infill Line Width"),
     SEAM_POSITION("Seam Position"),
+    SCARF_SEAM_LENGTH_MM("Scarf Seam Length"),
     ELEPHANT_FOOT_COMP_MM("Elephant Foot Compensation"),
+    GAP_FILL_ENABLED("Gap Fill"),
+    ARACHNE_THIN_WALLS_ENABLED("Arachne Thin Walls"),
 
     // Strength & Shells
     WALL_LOOPS("Wall Loops"),
@@ -120,9 +124,12 @@ enum class SettingKey(val displayName: String) {
     INNER_WALL_SPEED_MM_PER_S("Inner Wall Speed"),
     SPARSE_INFILL_SPEED_MM_PER_S("Sparse Infill Speed"),
     TOP_SURFACE_SPEED_MM_PER_S("Top Surface Speed"),
+    BRIDGE_FLOW_RATIO("Bridge Flow Ratio"),
+    BRIDGE_SPEED_MM_PER_S("Bridge Speed"),
     SUPPORT_SPEED_MM_PER_S("Support Speed"),
     TRAVEL_SPEED_MM_PER_S("Travel Speed"),
     FIRST_LAYER_SPEED_MM_PER_S("First Layer Speed"),
+    OVERHANG_SLOWDOWN_ENABLED("Slow Down for Overhangs"),
     MAX_VOLUMETRIC_FLOW_MM3_PER_S("Max Volumetric Flow"),
     DEFAULT_ACCELERATION_MM_PER_S2("Default Acceleration"),
     OUTER_WALL_ACCELERATION_MM_PER_S2("Outer Wall Acceleration"),
@@ -140,6 +147,7 @@ enum class SettingKey(val displayName: String) {
     SKIRT_DISTANCE_MM("Skirt Distance"),
 
     // Filament Thermal, Cooling & Retraction
+    NOZZLE_IS_HARDENED("Hardened Nozzle"),
     NOZZLE_TEMP_FIRST_LAYER_C("Nozzle Temp (First Layer)"),
     NOZZLE_TEMP_OTHER_LAYERS_C("Nozzle Temp (Other Layers)"),
     BED_TEMP_FIRST_LAYER_C("Bed Temp (First Layer)"),
@@ -150,6 +158,7 @@ enum class SettingKey(val displayName: String) {
     Z_HOP_MM("Z-Hop When Retracted"),
     FAN_MIN_PERCENT("Part Cooling Fan Min"),
     FAN_MAX_PERCENT("Part Cooling Fan Max"),
+    BRIDGE_FAN_PERCENT("Bridge Fan Speed"),
     AUX_FAN_PERCENT("Auxiliary Part Fan"),
     EXHAUST_FAN_PERCENT("Chamber Exhaust Fan"),
     PRESSURE_ADVANCE_K("Pressure Advance (K)"),
@@ -160,12 +169,18 @@ enum class SettingKey(val displayName: String) {
     FLUSH_VOLUME_MULTIPLIER("Flush Volume Multiplier"),
     CUSTOM_START_GCODE("Custom Start G-code"),
     CUSTOM_END_GCODE("Custom End G-code"),
+
+    // Per-Layer Calibration Overrides
+    LAYER_TEMP_OVERRIDES_C("Layer Temperature Overrides"),
+    LAYER_PA_OVERRIDES_K("Layer Pressure Advance Overrides"),
+    LAYER_MAX_VOLUMETRIC_OVERRIDES_MM3_PER_S("Layer Volumetric Flow Overrides"),
 }
 
 @Serializable
 data class SlicerConfig(
     val printerPresetId: String = BuiltInPrinters.DEFAULT.id,
     val nozzleDiameterMm: Double = BuiltInPrinters.DEFAULT.defaultNozzleMm,
+    val nozzleIsHardened: Boolean = BuiltInPrinters.DEFAULT.defaultHardenedNozzle,
     val hotendMode: HotendMode = HotendMode.LEFT,
     val plateType: PlateType = PlateType.TEXTURED_PEI,
     val activeAmsSlot1Based: Int = 1,
@@ -178,7 +193,10 @@ data class SlicerConfig(
     val topSurfaceLineWidthMm: Double = 0.42,
     val sparseInfillLineWidthMm: Double = 0.45,
     val seamPosition: SeamPosition = SeamPosition.ALIGNED,
+    val scarfSeamLengthMm: Double = 15.0,
     val elephantFootCompMm: Double = 0.15,
+    val gapFillEnabled: Boolean = true,
+    val arachneThinWallsEnabled: Boolean = true,
     val strengthPreset: StrengthPreset = StrengthPreset.STANDARD,
     val wallLoops: Int = StrengthPreset.STANDARD.defaultWallLoops,
     val topShellLayers: Int = StrengthPreset.STANDARD.defaultTopShellLayers,
@@ -190,6 +208,10 @@ data class SlicerConfig(
     val innerWallSpeedMmPerS: Double = 300.0,
     val sparseInfillSpeedMmPerS: Double = 270.0,
     val topSurfaceSpeedMmPerS: Double = 200.0,
+    val overhangSlowdownEnabled: Boolean = true,
+    val bridgeFlowRatio: Double = 0.95,
+    val bridgeSpeedMmPerS: Double = 50.0,
+    val bridgeFanPercent: Int = 100,
     val supportSpeedMmPerS: Double = 150.0,
     val travelSpeedMmPerS: Double = 500.0,
     val firstLayerSpeedMmPerS: Double = 50.0,
@@ -224,6 +246,9 @@ data class SlicerConfig(
     val flushVolumeMultiplier: Double = 1.0,
     val customStartGcode: String = "",
     val customEndGcode: String = "",
+    val layerTempOverridesC: Map<Int, Int> = emptyMap(),
+    val layerPaOverridesK: Map<Int, Double> = emptyMap(),
+    val layerMaxVolumetricOverridesMm3PerS: Map<Int, Double> = emptyMap(),
 ) {
     fun resolvedPrinter(): PrinterPreset = BuiltInPrinters.byId(printerPresetId) ?: BuiltInPrinters.DEFAULT
 
@@ -247,7 +272,10 @@ data class SlicerConfig(
         SettingKey.TOP_SURFACE_LINE_WIDTH_MM,
         SettingKey.SPARSE_INFILL_LINE_WIDTH_MM,
         SettingKey.SEAM_POSITION,
+        SettingKey.SCARF_SEAM_LENGTH_MM,
         SettingKey.ELEPHANT_FOOT_COMP_MM,
+        SettingKey.GAP_FILL_ENABLED,
+        SettingKey.ARACHNE_THIN_WALLS_ENABLED,
         -> resetQualitySetting(key, baseline)
 
         SettingKey.WALL_LOOPS,
@@ -262,9 +290,12 @@ data class SlicerConfig(
         SettingKey.INNER_WALL_SPEED_MM_PER_S,
         SettingKey.SPARSE_INFILL_SPEED_MM_PER_S,
         SettingKey.TOP_SURFACE_SPEED_MM_PER_S,
+        SettingKey.BRIDGE_FLOW_RATIO,
+        SettingKey.BRIDGE_SPEED_MM_PER_S,
         SettingKey.SUPPORT_SPEED_MM_PER_S,
         SettingKey.TRAVEL_SPEED_MM_PER_S,
         SettingKey.FIRST_LAYER_SPEED_MM_PER_S,
+        SettingKey.OVERHANG_SLOWDOWN_ENABLED,
         SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S,
         SettingKey.DEFAULT_ACCELERATION_MM_PER_S2,
         SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2,
@@ -282,6 +313,7 @@ data class SlicerConfig(
         SettingKey.SKIRT_DISTANCE_MM,
         -> resetSupportSetting(key, baseline)
 
+        SettingKey.NOZZLE_IS_HARDENED,
         SettingKey.NOZZLE_TEMP_FIRST_LAYER_C,
         SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C,
         SettingKey.BED_TEMP_FIRST_LAYER_C,
@@ -292,6 +324,7 @@ data class SlicerConfig(
         SettingKey.Z_HOP_MM,
         SettingKey.FAN_MIN_PERCENT,
         SettingKey.FAN_MAX_PERCENT,
+        SettingKey.BRIDGE_FAN_PERCENT,
         SettingKey.AUX_FAN_PERCENT,
         SettingKey.EXHAUST_FAN_PERCENT,
         SettingKey.PRESSURE_ADVANCE_K,
@@ -302,6 +335,9 @@ data class SlicerConfig(
         SettingKey.FLUSH_VOLUME_MULTIPLIER,
         SettingKey.CUSTOM_START_GCODE,
         SettingKey.CUSTOM_END_GCODE,
+        SettingKey.LAYER_TEMP_OVERRIDES_C,
+        SettingKey.LAYER_PA_OVERRIDES_K,
+        SettingKey.LAYER_MAX_VOLUMETRIC_OVERRIDES_MM3_PER_S,
         -> resetMultiMaterialSetting(key, baseline)
     }
 
@@ -314,7 +350,10 @@ data class SlicerConfig(
         SettingKey.TOP_SURFACE_LINE_WIDTH_MM,
         SettingKey.SPARSE_INFILL_LINE_WIDTH_MM,
         SettingKey.SEAM_POSITION,
+        SettingKey.SCARF_SEAM_LENGTH_MM,
         SettingKey.ELEPHANT_FOOT_COMP_MM,
+        SettingKey.GAP_FILL_ENABLED,
+        SettingKey.ARACHNE_THIN_WALLS_ENABLED,
         -> qualitySettingValue(key)
 
         SettingKey.WALL_LOOPS,
@@ -329,9 +368,12 @@ data class SlicerConfig(
         SettingKey.INNER_WALL_SPEED_MM_PER_S,
         SettingKey.SPARSE_INFILL_SPEED_MM_PER_S,
         SettingKey.TOP_SURFACE_SPEED_MM_PER_S,
+        SettingKey.BRIDGE_FLOW_RATIO,
+        SettingKey.BRIDGE_SPEED_MM_PER_S,
         SettingKey.SUPPORT_SPEED_MM_PER_S,
         SettingKey.TRAVEL_SPEED_MM_PER_S,
         SettingKey.FIRST_LAYER_SPEED_MM_PER_S,
+        SettingKey.OVERHANG_SLOWDOWN_ENABLED,
         SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S,
         SettingKey.DEFAULT_ACCELERATION_MM_PER_S2,
         SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2,
@@ -349,6 +391,7 @@ data class SlicerConfig(
         SettingKey.SKIRT_DISTANCE_MM,
         -> supportSettingValue(key)
 
+        SettingKey.NOZZLE_IS_HARDENED,
         SettingKey.NOZZLE_TEMP_FIRST_LAYER_C,
         SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C,
         SettingKey.BED_TEMP_FIRST_LAYER_C,
@@ -359,6 +402,7 @@ data class SlicerConfig(
         SettingKey.Z_HOP_MM,
         SettingKey.FAN_MIN_PERCENT,
         SettingKey.FAN_MAX_PERCENT,
+        SettingKey.BRIDGE_FAN_PERCENT,
         SettingKey.AUX_FAN_PERCENT,
         SettingKey.EXHAUST_FAN_PERCENT,
         SettingKey.PRESSURE_ADVANCE_K,
@@ -369,6 +413,9 @@ data class SlicerConfig(
         SettingKey.FLUSH_VOLUME_MULTIPLIER,
         SettingKey.CUSTOM_START_GCODE,
         SettingKey.CUSTOM_END_GCODE,
+        SettingKey.LAYER_TEMP_OVERRIDES_C,
+        SettingKey.LAYER_PA_OVERRIDES_K,
+        SettingKey.LAYER_MAX_VOLUMETRIC_OVERRIDES_MM3_PER_S,
         -> multiMaterialSettingValue(key)
     }
 
@@ -381,7 +428,10 @@ data class SlicerConfig(
         SettingKey.TOP_SURFACE_LINE_WIDTH_MM -> topSurfaceLineWidthMm
         SettingKey.SPARSE_INFILL_LINE_WIDTH_MM -> sparseInfillLineWidthMm
         SettingKey.SEAM_POSITION -> seamPosition
+        SettingKey.SCARF_SEAM_LENGTH_MM -> scarfSeamLengthMm
         SettingKey.ELEPHANT_FOOT_COMP_MM -> elephantFootCompMm
+        SettingKey.GAP_FILL_ENABLED -> gapFillEnabled
+        SettingKey.ARACHNE_THIN_WALLS_ENABLED -> arachneThinWallsEnabled
         else -> error("Unexpected quality key: $key")
     }
 
@@ -400,9 +450,12 @@ data class SlicerConfig(
         SettingKey.INNER_WALL_SPEED_MM_PER_S -> innerWallSpeedMmPerS
         SettingKey.SPARSE_INFILL_SPEED_MM_PER_S -> sparseInfillSpeedMmPerS
         SettingKey.TOP_SURFACE_SPEED_MM_PER_S -> topSurfaceSpeedMmPerS
+        SettingKey.BRIDGE_FLOW_RATIO -> bridgeFlowRatio
+        SettingKey.BRIDGE_SPEED_MM_PER_S -> bridgeSpeedMmPerS
         SettingKey.SUPPORT_SPEED_MM_PER_S -> supportSpeedMmPerS
         SettingKey.TRAVEL_SPEED_MM_PER_S -> travelSpeedMmPerS
         SettingKey.FIRST_LAYER_SPEED_MM_PER_S -> firstLayerSpeedMmPerS
+        SettingKey.OVERHANG_SLOWDOWN_ENABLED -> overhangSlowdownEnabled
         SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S -> maxVolumetricFlowMm3PerS
         SettingKey.DEFAULT_ACCELERATION_MM_PER_S2 -> defaultAccelerationMmPerS2
         SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2 -> outerWallAccelerationMmPerS2
@@ -424,6 +477,7 @@ data class SlicerConfig(
     }
 
     private fun thermalSettingValue(key: SettingKey): Any = when (key) {
+        SettingKey.NOZZLE_IS_HARDENED -> nozzleIsHardened
         SettingKey.NOZZLE_TEMP_FIRST_LAYER_C -> nozzleTempFirstLayerC
         SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C -> nozzleTempOtherLayersC
         SettingKey.BED_TEMP_FIRST_LAYER_C -> bedTempFirstLayerC
@@ -434,6 +488,7 @@ data class SlicerConfig(
         SettingKey.Z_HOP_MM -> zHopMm
         SettingKey.FAN_MIN_PERCENT -> fanMinPercent
         SettingKey.FAN_MAX_PERCENT -> fanMaxPercent
+        SettingKey.BRIDGE_FAN_PERCENT -> bridgeFanPercent
         SettingKey.AUX_FAN_PERCENT -> auxFanPercent
         SettingKey.EXHAUST_FAN_PERCENT -> exhaustFanPercent
         SettingKey.PRESSURE_ADVANCE_K -> pressureAdvanceK
@@ -446,6 +501,9 @@ data class SlicerConfig(
         SettingKey.FLUSH_VOLUME_MULTIPLIER -> flushVolumeMultiplier
         SettingKey.CUSTOM_START_GCODE -> customStartGcode
         SettingKey.CUSTOM_END_GCODE -> customEndGcode
+        SettingKey.LAYER_TEMP_OVERRIDES_C -> layerTempOverridesC
+        SettingKey.LAYER_PA_OVERRIDES_K -> layerPaOverridesK
+        SettingKey.LAYER_MAX_VOLUMETRIC_OVERRIDES_MM3_PER_S -> layerMaxVolumetricOverridesMm3PerS
         else -> error("Unexpected multi-material key: $key")
     }
 
@@ -458,7 +516,10 @@ data class SlicerConfig(
         SettingKey.TOP_SURFACE_LINE_WIDTH_MM -> copy(topSurfaceLineWidthMm = baseline.topSurfaceLineWidthMm)
         SettingKey.SPARSE_INFILL_LINE_WIDTH_MM -> copy(sparseInfillLineWidthMm = baseline.sparseInfillLineWidthMm)
         SettingKey.SEAM_POSITION -> copy(seamPosition = baseline.seamPosition)
+        SettingKey.SCARF_SEAM_LENGTH_MM -> copy(scarfSeamLengthMm = baseline.scarfSeamLengthMm)
         SettingKey.ELEPHANT_FOOT_COMP_MM -> copy(elephantFootCompMm = baseline.elephantFootCompMm)
+        SettingKey.GAP_FILL_ENABLED -> copy(gapFillEnabled = baseline.gapFillEnabled)
+        SettingKey.ARACHNE_THIN_WALLS_ENABLED -> copy(arachneThinWallsEnabled = baseline.arachneThinWallsEnabled)
         else -> this
     }
 
@@ -477,9 +538,12 @@ data class SlicerConfig(
         SettingKey.INNER_WALL_SPEED_MM_PER_S -> copy(innerWallSpeedMmPerS = baseline.innerWallSpeedMmPerS)
         SettingKey.SPARSE_INFILL_SPEED_MM_PER_S -> copy(sparseInfillSpeedMmPerS = baseline.sparseInfillSpeedMmPerS)
         SettingKey.TOP_SURFACE_SPEED_MM_PER_S -> copy(topSurfaceSpeedMmPerS = baseline.topSurfaceSpeedMmPerS)
+        SettingKey.BRIDGE_FLOW_RATIO -> copy(bridgeFlowRatio = baseline.bridgeFlowRatio)
+        SettingKey.BRIDGE_SPEED_MM_PER_S -> copy(bridgeSpeedMmPerS = baseline.bridgeSpeedMmPerS)
         SettingKey.SUPPORT_SPEED_MM_PER_S -> copy(supportSpeedMmPerS = baseline.supportSpeedMmPerS)
         SettingKey.TRAVEL_SPEED_MM_PER_S -> copy(travelSpeedMmPerS = baseline.travelSpeedMmPerS)
         SettingKey.FIRST_LAYER_SPEED_MM_PER_S -> copy(firstLayerSpeedMmPerS = baseline.firstLayerSpeedMmPerS)
+        SettingKey.OVERHANG_SLOWDOWN_ENABLED -> copy(overhangSlowdownEnabled = baseline.overhangSlowdownEnabled)
         SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S -> copy(maxVolumetricFlowMm3PerS = baseline.maxVolumetricFlowMm3PerS)
         SettingKey.DEFAULT_ACCELERATION_MM_PER_S2 -> copy(defaultAccelerationMmPerS2 = baseline.defaultAccelerationMmPerS2)
         SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2 -> copy(outerWallAccelerationMmPerS2 = baseline.outerWallAccelerationMmPerS2)
@@ -501,6 +565,7 @@ data class SlicerConfig(
     }
 
     private fun resetThermalSetting(key: SettingKey, baseline: SlicerConfig): SlicerConfig = when (key) {
+        SettingKey.NOZZLE_IS_HARDENED -> copy(nozzleIsHardened = baseline.nozzleIsHardened)
         SettingKey.NOZZLE_TEMP_FIRST_LAYER_C -> copy(nozzleTempFirstLayerC = baseline.nozzleTempFirstLayerC)
         SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C -> copy(nozzleTempOtherLayersC = baseline.nozzleTempOtherLayersC)
         SettingKey.BED_TEMP_FIRST_LAYER_C -> copy(bedTempFirstLayerC = baseline.bedTempFirstLayerC)
@@ -511,6 +576,7 @@ data class SlicerConfig(
         SettingKey.Z_HOP_MM -> copy(zHopMm = baseline.zHopMm)
         SettingKey.FAN_MIN_PERCENT -> copy(fanMinPercent = baseline.fanMinPercent)
         SettingKey.FAN_MAX_PERCENT -> copy(fanMaxPercent = baseline.fanMaxPercent)
+        SettingKey.BRIDGE_FAN_PERCENT -> copy(bridgeFanPercent = baseline.bridgeFanPercent)
         SettingKey.AUX_FAN_PERCENT -> copy(auxFanPercent = baseline.auxFanPercent)
         SettingKey.EXHAUST_FAN_PERCENT -> copy(exhaustFanPercent = baseline.exhaustFanPercent)
         SettingKey.PRESSURE_ADVANCE_K -> copy(pressureAdvanceK = baseline.pressureAdvanceK)
@@ -523,6 +589,10 @@ data class SlicerConfig(
         SettingKey.FLUSH_VOLUME_MULTIPLIER -> copy(flushVolumeMultiplier = baseline.flushVolumeMultiplier)
         SettingKey.CUSTOM_START_GCODE -> copy(customStartGcode = baseline.customStartGcode)
         SettingKey.CUSTOM_END_GCODE -> copy(customEndGcode = baseline.customEndGcode)
+        SettingKey.LAYER_TEMP_OVERRIDES_C -> copy(layerTempOverridesC = baseline.layerTempOverridesC)
+        SettingKey.LAYER_PA_OVERRIDES_K -> copy(layerPaOverridesK = baseline.layerPaOverridesK)
+        SettingKey.LAYER_MAX_VOLUMETRIC_OVERRIDES_MM3_PER_S ->
+            copy(layerMaxVolumetricOverridesMm3PerS = baseline.layerMaxVolumetricOverridesMm3PerS)
         else -> this
     }
 
@@ -572,6 +642,7 @@ data class SlicerConfig(
             return SlicerConfig(
                 printerPresetId = printer.id,
                 nozzleDiameterMm = resolvedNozzle,
+                nozzleIsHardened = printer.defaultHardenedNozzle,
                 hotendMode = resolvedHotendMode,
                 plateType = plateType,
                 activeAmsSlot1Based = activeAmsSlot1Based,

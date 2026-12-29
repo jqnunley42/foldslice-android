@@ -17,6 +17,7 @@ data class AmsSlotConfig(
     val filamentPresetId: String,
     val customColorHex: String? = null,
     val assignedHotendIndex: Int = 0,
+    val pressureAdvanceOverrideK: Double? = null,
 ) {
     fun resolvedFilament(): FilamentPreset = BuiltInFilaments.byId(filamentPresetId) ?: BuiltInFilaments.DEFAULT
 

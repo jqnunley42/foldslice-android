@@ -153,14 +153,19 @@ object SkinAndInfillGenerator {
                 paths
             }
             InfillPattern.GYROID -> {
-                generateGyroidInfill(
-                    zHeightMm = zHeightMm,
-                    bounds = bounds,
-                    lineWidthMm = lineW,
-                    density = density,
-                    coreRegions = coreRegions,
-                    neighborLayers = neighborLayers,
-                )
+                val paths = mutableListOf<List<Vec2>>()
+                for (region in coreRegions) {
+                    paths +=
+                        generateGyroidInfill(
+                            zHeightMm = zHeightMm,
+                            bounds = region.bounds,
+                            lineWidthMm = lineW,
+                            density = density,
+                            coreRegions = listOf(region),
+                            neighborLayers = neighborLayers,
+                        )
+                }
+                paths
             }
         }
     }

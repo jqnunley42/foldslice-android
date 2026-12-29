@@ -53,13 +53,39 @@ class ModelPresetsTest {
         assertEquals(0.0, leftBounds.min.x, 1e-6)
 
         val rightBounds = h2c.effectivePrintableBounds(HotendMode.RIGHT)
-        assertEquals(305.0, rightBounds.sizeX, 1e-6)
+        assertEquals(300.0, rightBounds.sizeX, 1e-6)
         assertEquals(25.0, rightBounds.min.x, 1e-6)
+        assertEquals(325.0, rightBounds.max.x, 1e-6)
+        assertTrue(rightBounds.max.x <= h2c.printableWidthMm)
 
         val dualBounds = h2c.effectivePrintableBounds(HotendMode.DUAL)
         assertEquals(300.0, dualBounds.sizeX, 1e-6)
         assertEquals(25.0, dualBounds.min.x, 1e-6)
         assertEquals(325.0, dualBounds.max.x, 1e-6)
+
+        val h2d = BuiltInPrinters.H2D
+        val h2dRight = h2d.effectivePrintableBounds(HotendMode.RIGHT)
+        assertEquals(25.0, h2dRight.min.x, 1e-6)
+        assertEquals(325.0, h2dRight.max.x, 1e-6)
+        assertEquals(300.0, h2dRight.sizeX, 1e-6)
+
+        assertEquals(leftBounds, h2c.effectiveBoundsForHotendIndex(0, HotendMode.DUAL))
+        assertEquals(rightBounds, h2c.effectiveBoundsForHotendIndex(1, HotendMode.DUAL))
+        assertEquals(rightBounds, h2c.effectiveBoundsForHotendIndex(0, HotendMode.RIGHT))
+        assertEquals(leftBounds, h2c.effectiveBoundsForHotendIndex(1, HotendMode.LEFT))
+        assertEquals(
+            BuiltInPrinters.X1C.effectivePrintableBounds(HotendMode.SINGLE),
+            BuiltInPrinters.X1C.effectiveBoundsForHotendIndex(1, HotendMode.DUAL),
+        )
+
+        assertTrue(BuiltInPrinters.H2C.defaultHardenedNozzle)
+        assertTrue(BuiltInPrinters.H2D.defaultHardenedNozzle)
+        assertTrue(BuiltInPrinters.H2S.defaultHardenedNozzle)
+        assertTrue(BuiltInPrinters.X1C.defaultHardenedNozzle)
+        assertFalse(BuiltInPrinters.P1S.defaultHardenedNozzle)
+        assertFalse(BuiltInPrinters.P1P.defaultHardenedNozzle)
+        assertFalse(BuiltInPrinters.A1.defaultHardenedNozzle)
+        assertFalse(BuiltInPrinters.A1_MINI.defaultHardenedNozzle)
 
         assertNotNull(BuiltInPrinters.byBambuModelId("O1D"))
         assertNotNull(BuiltInPrinters.byBambuModelId("O1S"))

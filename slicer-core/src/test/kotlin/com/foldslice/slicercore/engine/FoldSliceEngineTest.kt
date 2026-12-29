@@ -8,6 +8,7 @@ import com.foldslice.slicercore.model.HotendMode
 import com.foldslice.slicercore.model.InfillPattern
 import com.foldslice.slicercore.model.MoveType
 import com.foldslice.slicercore.model.PlateObject
+import com.foldslice.slicercore.model.SlicedPlate
 import com.foldslice.slicercore.model.SlicerConfig
 import com.foldslice.slicercore.model.SlicerException
 import com.foldslice.slicercore.model.SupportMode
@@ -44,42 +45,46 @@ class FoldSliceEngineTest {
                     ).copy(infillPattern = pattern, infillDensityPercent = 20)
 
             val plate = engine.slice("Test\nPlate", listOf(cubeObj), config)
-            assertTrue("Expected layers for $pattern", plate.layers.size > 50)
-            assertTrue("Expected positive print time", plate.summary.estimatedTimeSeconds > 60)
-            assertTrue("Expected positive grams", plate.summary.totalFilamentGrams > 0.5)
-            assertTrue("Expected positive meters", plate.summary.totalFilamentMeters > 0.1)
-            assertTrue("Expected positive cost", plate.summary.totalCostUsd > 0.0)
+            try {
+                assertTrue("Expected layers for $pattern", plate.toolpathBuffer.layerCount > 50)
+                assertEquals(plate.toolpathBuffer.layerCount, plate.layerHeightsMm.size)
+                assertTrue("Expected positive print time", plate.summary.estimatedTimeSeconds > 60)
+                assertTrue("Expected positive grams", plate.summary.totalFilamentGrams > 0.5)
+                assertTrue("Expected positive meters", plate.summary.totalFilamentMeters > 0.1)
+                assertTrue("Expected positive cost", plate.summary.totalCostUsd > 0.0)
+                assertFalse(plate.hasSupports)
 
-            val types =
-                plate.layers
-                    .flatMap { it.segments }
-                    .map { it.moveType }
-                    .toSet()
-            assertTrue("Missing OUTER_WALL for $pattern", MoveType.OUTER_WALL in types)
-            assertTrue("Missing INNER_WALL for $pattern", MoveType.INNER_WALL in types)
-            assertTrue("Missing TOP_BOTTOM_SKIN for $pattern", MoveType.TOP_BOTTOM_SKIN in types)
-            assertTrue("Missing SPARSE_INFILL for $pattern", MoveType.SPARSE_INFILL in types)
+                val types = collectMoveTypes(plate)
+                assertTrue("Missing OUTER_WALL for $pattern", MoveType.OUTER_WALL in types)
+                assertTrue("Missing INNER_WALL for $pattern", MoveType.INNER_WALL in types)
+                assertTrue("Missing TOP_BOTTOM_SKIN for $pattern", MoveType.TOP_BOTTOM_SKIN in types)
+                assertTrue("Missing SPARSE_INFILL for $pattern", MoveType.SPARSE_INFILL in types)
 
-            val gcode = plate.gcode
-            assertTrue(gcode.contains("; HEADER_BLOCK_START"))
-            assertTrue(gcode.contains("; plate_name = Test Plate"))
-            assertFalse("CR must be stripped from G-code", gcode.contains('\r'))
-            assertTrue(gcode.contains("G90"))
-            assertTrue(gcode.contains("M83"))
-            assertTrue(gcode.contains("M900 K"))
-            assertTrue(gcode.contains("M620 S0A"))
-            assertTrue(gcode.contains("; CHANGE_LAYER"))
-            assertTrue(gcode.contains("; Z_HEIGHT:"))
-            assertTrue(gcode.contains("; LAYER_HEIGHT:"))
-            assertTrue(gcode.contains("M106 P1 S"))
-            assertTrue(gcode.contains("M106 P2 S"))
-            assertTrue(gcode.contains("M106 P3 S"))
-            assertTrue(gcode.contains("M104 S0"))
-            assertTrue(gcode.contains("M140 S0"))
-            assertTrue(gcode.contains("M141 S0"))
-            assertTrue(gcode.contains("M84"))
+                val gcode = plate.readGcodeUtf8()
+                assertTrue(gcode.contains("; HEADER_BLOCK_START"))
+                assertTrue(gcode.contains("; plate_name = Test Plate"))
+                assertFalse("CR must be stripped from G-code", gcode.contains('\r'))
+                assertFalse("HOTEND_SELECT comment must not be emitted", gcode.contains("; HOTEND_SELECT"))
+                assertTrue(gcode.contains("G90"))
+                assertTrue(gcode.contains("M83"))
+                assertTrue(gcode.contains("M900 K"))
+                assertTrue(gcode.contains("M620 S0A H0"))
+                assertTrue(gcode.contains("T0 H0"))
+                assertTrue(gcode.contains("; CHANGE_LAYER"))
+                assertTrue(gcode.contains("; Z_HEIGHT:"))
+                assertTrue(gcode.contains("; LAYER_HEIGHT:"))
+                assertTrue(gcode.contains("M106 P1 S"))
+                assertTrue(gcode.contains("M106 P2 S"))
+                assertTrue(gcode.contains("M106 P3 S"))
+                assertTrue(gcode.contains("M104 S0"))
+                assertTrue(gcode.contains("M140 S0"))
+                assertTrue(gcode.contains("M141 S0"))
+                assertTrue(gcode.contains("M84"))
 
-            assertAllGcodeMovesInBounds(gcode, printer, HotendMode.LEFT)
+                assertAllGcodeMovesInBounds(gcode, printer, HotendMode.LEFT)
+            } finally {
+                plate.deleteGcodeFile()
+            }
         }
     }
 
@@ -110,26 +115,41 @@ class FoldSliceEngineTest {
                         adhesionType = com.foldslice.slicercore.model.AdhesionType.NONE,
                     )
             val plate = engine.slice("Cyl-$pattern", listOf(cylObj), config)
-            for (layer in plate.layers) {
-                for (seg in layer.segments) {
-                    if (seg.moveType == MoveType.SPARSE_INFILL || seg.moveType == MoveType.TOP_BOTTOM_SKIN) {
-                        val samples = 10
-                        for (s in 0..samples) {
-                            val t = s.toDouble() / samples.toDouble()
-                            val px = seg.startX + (seg.endX - seg.startX) * t
-                            val py = seg.startY + (seg.endY - seg.startY) * t
-                            val r = hypot(px - cx, py - cy)
-                            assertTrue(
-                                "Pattern $pattern crossed inner bore (r=$r) on layer ${layer.index}",
-                                r >= 10.0,
-                            )
-                            assertTrue(
-                                "Pattern $pattern crossed outer wall (r=$r) on layer ${layer.index}",
-                                r <= 15.0,
-                            )
-                        }
-                    }
+            try {
+                val buf = plate.toolpathBuffer
+                for (layerIdx in 0 until buf.layerCount) {
+                    assertHollowCylinderLayerInBounds(buf, layerIdx, pattern, cx, cy)
                 }
+            } finally {
+                plate.deleteGcodeFile()
+            }
+        }
+    }
+
+    private fun assertHollowCylinderLayerInBounds(
+        buf: com.foldslice.slicercore.model.ToolpathBuffer,
+        layerIdx: Int,
+        pattern: InfillPattern,
+        cx: Double,
+        cy: Double,
+    ) {
+        val start = buf.startSegmentForLayer(layerIdx)
+        val end = buf.endSegmentForLayer(layerIdx)
+        for (segIdx in start until end) {
+            val moveType = buf.moveTypeAt(segIdx)
+            if (moveType != MoveType.SPARSE_INFILL && moveType != MoveType.TOP_BOTTOM_SKIN) {
+                continue
+            }
+            val base = segIdx * 6
+            val sx = buf.endpointsMm[base].toDouble()
+            val sy = buf.endpointsMm[base + 1].toDouble()
+            val ex = buf.endpointsMm[base + 3].toDouble()
+            val ey = buf.endpointsMm[base + 4].toDouble()
+            for (s in 0..10) {
+                val t = s.toDouble() / 10.0
+                val r = hypot(sx + (ex - sx) * t - cx, sy + (ey - sy) * t - cy)
+                assertTrue("Pattern $pattern crossed inner bore (r=$r) on layer $layerIdx", r >= 10.0)
+                assertTrue("Pattern $pattern crossed outer wall (r=$r) on layer $layerIdx", r <= 15.0)
             }
         }
     }
@@ -162,20 +182,29 @@ class FoldSliceEngineTest {
                         supportInterfaceLayers = 2,
                     )
             val plate = engine.slice("Arch-$mode", listOf(archObj), config)
-            val supportSegs = plate.layers.flatMap { it.segments }.filter { it.moveType == MoveType.SUPPORT }
-            assertTrue("Expected support segments for $mode", supportSegs.isNotEmpty())
-            // Overhang bridge ceiling is at ~22.5 mm; with Z gap 0.28 mm, supports must stop strictly below ceiling.
-            val maxSupportZ = supportSegs.maxOf { maxOf(it.startZ, it.endZ) }
-            assertTrue("Supports too close to bridge ceiling: maxSupportZ=$maxSupportZ", maxSupportZ <= 22.35)
-            // Verify supports actually stand on build plate layer 0
-            assertTrue(
-                "Expected build-plate support base for $mode",
-                plate.layers
-                    .first()
-                    .segments
-                    .any { it.moveType == MoveType.SUPPORT },
-            )
-            assertAllGcodeMovesInBounds(plate.gcode, printer, HotendMode.LEFT)
+            try {
+                assertTrue("Expected hasSupports=true for $mode", plate.hasSupports)
+                val buf = plate.toolpathBuffer
+                var supportCount = 0
+                var maxSupportZ = 0.0f
+                for (i in 0 until buf.segmentCount) {
+                    if (buf.moveTypeAt(i) == MoveType.SUPPORT) {
+                        supportCount += 1
+                        val base = i * 6
+                        maxSupportZ = maxOf(maxSupportZ, buf.endpointsMm[base + 2], buf.endpointsMm[base + 5])
+                    }
+                }
+                assertTrue("Expected support segments for $mode", supportCount > 0)
+                // Overhang bridge ceiling is at ~22.5 mm; with Z gap 0.28 mm, supports must stop strictly below ceiling.
+                assertTrue("Supports too close to bridge ceiling: maxSupportZ=$maxSupportZ", maxSupportZ <= 22.35f)
+                // Verify supports actually stand on build plate layer 0
+                val layer0HasSupport =
+                    (buf.startSegmentForLayer(0) until buf.endSegmentForLayer(0)).any { buf.moveTypeAt(it) == MoveType.SUPPORT }
+                assertTrue("Expected build-plate support base for $mode", layer0HasSupport)
+                assertAllGcodeMovesInBounds(plate.readGcodeUtf8(), printer, HotendMode.LEFT)
+            } finally {
+                plate.deleteGcodeFile()
+            }
         }
     }
 
@@ -196,10 +225,14 @@ class FoldSliceEngineTest {
                 listOf(PlateObject("c", "Cube", cube, BuiltInPrinters.X1C.defaultSpawnTransform())),
                 x1cConfig,
             )
-        assertEquals(0, x1cPlate.summary.peakChamberTempC)
-        assertEquals(300, x1cPlate.summary.peakNozzleTempC)
-        assertEquals(110, x1cPlate.summary.peakBedTempC)
-        assertTrue(x1cPlate.gcode.contains("M141 S0"))
+        try {
+            assertEquals(0, x1cPlate.summary.peakChamberTempC)
+            assertEquals(300, x1cPlate.summary.peakNozzleTempC)
+            assertEquals(110, x1cPlate.summary.peakBedTempC)
+            assertTrue(x1cPlate.readGcodeUtf8().contains("M141 S0"))
+        } finally {
+            x1cPlate.deleteGcodeFile()
+        }
 
         val a1MiniPlate =
             engine.slice(
@@ -207,9 +240,13 @@ class FoldSliceEngineTest {
                 listOf(PlateObject("c", "Cube", cube, BuiltInPrinters.A1_MINI.defaultSpawnTransform())),
                 SlicerConfig.fromPresets(BuiltInPrinters.A1_MINI, BuiltInFilaments.ASA, layerHeightMm = 0.28).copy(chamberTempC = 60),
             )
-        assertEquals(0, a1MiniPlate.summary.peakChamberTempC)
-        assertTrue(a1MiniPlate.gcode.contains("M141 S0"))
-        assertEquals(80, a1MiniPlate.summary.peakBedTempC)
+        try {
+            assertEquals(0, a1MiniPlate.summary.peakChamberTempC)
+            assertTrue(a1MiniPlate.readGcodeUtf8().contains("M141 S0"))
+            assertEquals(80, a1MiniPlate.summary.peakBedTempC)
+        } finally {
+            a1MiniPlate.deleteGcodeFile()
+        }
 
         val h2cPlate =
             engine.slice(
@@ -217,8 +254,12 @@ class FoldSliceEngineTest {
                 listOf(PlateObject("c", "Cube", cube, BuiltInPrinters.H2C.defaultSpawnTransform(HotendMode.LEFT))),
                 SlicerConfig.fromPresets(BuiltInPrinters.H2C, BuiltInFilaments.ASA, layerHeightMm = 0.28),
             )
-        assertEquals(60, h2cPlate.summary.peakChamberTempC)
-        assertTrue(h2cPlate.gcode.contains("M141 S60"))
+        try {
+            assertEquals(60, h2cPlate.summary.peakChamberTempC)
+            assertTrue(h2cPlate.readGcodeUtf8().contains("M141 S60"))
+        } finally {
+            h2cPlate.deleteGcodeFile()
+        }
 
         // CustomGcodeValidator rejects unsafe nozzle/bed/chamber temps and out-of-bounds moves
         assertThrows<SlicerException.MalformedFormat> {
@@ -269,11 +310,19 @@ class FoldSliceEngineTest {
                 ).copy(firstLayerHeightMm = 0.20)
 
         val plate = engine.slice("FineCubePlate", listOf(cubeObj), config)
-        // 0.20mm first layer (zPlane=0.10) + 247 layers of 0.08mm (k=1..247, max zPlane=19.92 < 20.0) = 248 layers
-        assertEquals(248, plate.layers.size)
-        for (layer in plate.layers) {
-            val outerWallCount = layer.segments.count { it.moveType == MoveType.OUTER_WALL }
-            assertTrue("Expected full perimeter outer walls on layer ${layer.index} (z=${layer.zHeightMm})", outerWallCount >= 4)
+        try {
+            val buf = plate.toolpathBuffer
+            // 0.20mm first layer (zPlane=0.10) + 247 layers of 0.08mm (k=1..247, max zPlane=19.92 < 20.0) = 248 layers
+            assertEquals(248, buf.layerCount)
+            for (layerIdx in 0 until buf.layerCount) {
+                val outerWallCount =
+                    (buf.startSegmentForLayer(layerIdx) until buf.endSegmentForLayer(layerIdx)).count {
+                        buf.moveTypeAt(it) == MoveType.OUTER_WALL
+                    }
+                assertTrue("Expected full perimeter outer walls on layer $layerIdx", outerWallCount >= 4)
+            }
+        } finally {
+            plate.deleteGcodeFile()
         }
     }
 
@@ -347,12 +396,28 @@ class FoldSliceEngineTest {
                     amsSlots = slots,
                 )
         val plate = engine.slice("MultiMatTemp", listOf(obj1, obj2), config)
-        val gcode = plate.gcode
-        val petgTemp = BuiltInFilaments.PETG.nozzleTempOtherLayersC
-        val plaTemp = BuiltInFilaments.PLA.nozzleTempOtherLayersC
-        assertTrue("Expected M104 S$petgTemp on PETG slot switch", gcode.contains("T1\nM621 S1A\nM104 S$petgTemp\nM109 S$petgTemp\n"))
-        assertTrue("Expected M109 S$plaTemp when returning to PLA", gcode.contains("T0\nM621 S0A\nM104 S$plaTemp\nM109 S$plaTemp\n"))
-        assertTrue("Summary peak nozzle temp should reflect PETG", plate.summary.peakNozzleTempC >= petgTemp)
+        try {
+            val gcode = plate.readGcodeUtf8()
+            val petgTemp = BuiltInFilaments.PETG.nozzleTempOtherLayersC
+            val plaTemp = BuiltInFilaments.PLA.nozzleTempOtherLayersC
+            assertTrue(
+                "Expected dual-nozzle H0 toolchange with M104/M109 S$petgTemp on PETG switch",
+                gcode.contains(
+                    "M620 S1A H0\nM1002 gcode_claim_action : 4\nT1 H0\nM104 S$petgTemp\nM109 S$petgTemp\n",
+                ),
+            )
+            assertTrue(
+                "Expected dual-nozzle H0 toolchange with M104/M109 S$plaTemp when returning to PLA",
+                gcode.contains(
+                    "M620 S0A H0\nM1002 gcode_claim_action : 4\nT0 H0\nM104 S$plaTemp\nM109 S$plaTemp\n",
+                ),
+            )
+            assertTrue("Expected M620.6 sync after toolchange", gcode.contains("M620.6 I1 H0 W1\nM1002 gcode_claim_action : 0\n"))
+            assertFalse("Must never emit HOTEND_SELECT comment", gcode.contains("; HOTEND_SELECT"))
+            assertTrue("Summary peak nozzle temp should reflect PETG", plate.summary.peakNozzleTempC >= petgTemp)
+        } finally {
+            plate.deleteGcodeFile()
+        }
     }
 
     @Test
@@ -381,27 +446,32 @@ class FoldSliceEngineTest {
 
         val progressEvents = mutableListOf<Float>()
         val plate = engine.slice("DualPlate", listOf(obj1, obj2), config, onProgress = { f, _ -> progressEvents += f })
-        assertTrue(plate.gcode.contains("M620 S1A"))
-        assertTrue(plate.gcode.contains("T1"))
-        assertTrue(plate.gcode.contains("M621 S1A"))
-        assertTrue(
-            plate.layers
-                .first()
-                .segments
-                .any { it.moveType == MoveType.PRIME_TOWER },
-        )
-        assertEquals(2, plate.summary.slotUsages.size)
-        assertEquals(1.0f, progressEvents.last(), 1e-6f)
-        for (i in 1 until progressEvents.size) {
-            assertTrue("Progress must be monotonic", progressEvents[i] >= progressEvents[i - 1])
-        }
-
-        // First wall segment in OUTER_INNER mode is OUTER_WALL
-        val firstObjWall =
-            plate.layers[2].segments.first {
-                it.moveType == MoveType.OUTER_WALL || it.moveType == MoveType.INNER_WALL
+        try {
+            val gcode = plate.readGcodeUtf8()
+            assertTrue(gcode.contains("M620 S1A H1"))
+            assertTrue(gcode.contains("T1 H1"))
+            assertTrue(gcode.contains("M621 S1A"))
+            assertTrue(gcode.contains("M620.6 I1 H1 W1"))
+            assertFalse(gcode.contains("; HOTEND_SELECT"))
+            val buf = plate.toolpathBuffer
+            assertTrue(
+                (buf.startSegmentForLayer(0) until buf.endSegmentForLayer(0)).any { buf.moveTypeAt(it) == MoveType.PRIME_TOWER },
+            )
+            assertEquals(2, plate.summary.slotUsages.size)
+            assertEquals(1.0f, progressEvents.last(), 1e-6f)
+            for (i in 1 until progressEvents.size) {
+                assertTrue("Progress must be monotonic", progressEvents[i] >= progressEvents[i - 1])
             }
-        assertEquals(MoveType.OUTER_WALL, firstObjWall.moveType)
+
+            // First wall segment in OUTER_INNER mode is OUTER_WALL
+            val firstObjWallType =
+                (buf.startSegmentForLayer(2) until buf.endSegmentForLayer(2))
+                    .map { buf.moveTypeAt(it) }
+                    .first { it == MoveType.OUTER_WALL || it == MoveType.INNER_WALL }
+            assertEquals(MoveType.OUTER_WALL, firstObjWallType)
+        } finally {
+            plate.deleteGcodeFile()
+        }
 
         // Cancellation
         var calls = 0
@@ -416,6 +486,15 @@ class FoldSliceEngineTest {
                 },
             )
         }
+    }
+
+    private fun collectMoveTypes(plate: SlicedPlate): Set<MoveType> {
+        val buf = plate.toolpathBuffer
+        val set = mutableSetOf<MoveType>()
+        for (i in 0 until buf.segmentCount) {
+            set += buf.moveTypeAt(i)
+        }
+        return set
     }
 
     private fun assertAllGcodeMovesInBounds(gcode: String, printer: com.foldslice.slicercore.model.PrinterPreset, hotendMode: HotendMode) {

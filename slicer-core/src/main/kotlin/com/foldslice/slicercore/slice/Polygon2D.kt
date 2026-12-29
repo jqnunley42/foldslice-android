@@ -270,13 +270,19 @@ object Polygon2D {
         for (i in 0 until n) {
             val a1 = poly[i]
             val a2 = poly[(i + 1) % n]
+            val aMinX = minOf(a1.x, a2.x)
+            val aMaxX = maxOf(a1.x, a2.x)
+            val aMinY = minOf(a1.y, a2.y)
+            val aMaxY = maxOf(a1.y, a2.y)
             for (j in i + 2 until n) {
                 if (i == 0 && j == n - 1) {
                     continue
                 }
                 val b1 = poly[j]
                 val b2 = poly[(j + 1) % n]
-                if (segmentIntersectionParam(a1, a2, b1, b2) != null) {
+                val overlapX = aMaxX >= minOf(b1.x, b2.x) && maxOf(b1.x, b2.x) >= aMinX
+                val overlapY = aMaxY >= minOf(b1.y, b2.y) && maxOf(b1.y, b2.y) >= aMinY
+                if (overlapX && overlapY && segmentIntersectionParam(a1, a2, b1, b2) != null) {
                     return true
                 }
             }
@@ -362,7 +368,7 @@ object Polygon2D {
         val startIndex =
             when (position) {
                 SeamPosition.BACK -> poly.indices.maxBy { poly[it].y }
-                SeamPosition.ALIGNED -> alignedSeamIndex(poly)
+                SeamPosition.ALIGNED, SeamPosition.SCARF -> alignedSeamIndex(poly)
                 SeamPosition.NEAREST -> poly.indices.minBy { poly[it].distanceSquaredTo(referencePoint) }
                 SeamPosition.RANDOM -> {
                     val hash = ((layerIndex.toLong() + 1L) * RANDOM_SEAM_HASH_PRIME) xor (poly.size.toLong() shl 16)
@@ -397,7 +403,25 @@ object Polygon2D {
         return bestIdx
     }
 
-    private fun interiorProbePoint(poly: List<Vec2>): Vec2 = poly[0]
+    private fun interiorProbePoint(poly: List<Vec2>): Vec2 {
+        val ccw = ensureWinding(poly, ccw = true)
+        for (i in ccw.indices) {
+            val a = ccw[i]
+            val b = ccw[(i + 1) % ccw.size]
+            val ab = b - a
+            val len = ab.length
+            if (len < NEAR_DUP_EPSILON_MM) {
+                continue
+            }
+            val mid = (a + b) * 0.5
+            val leftN = Vec2(-ab.y / len, ab.x / len)
+            val candidate = mid + leftN * minOf(0.01, len * 0.1)
+            if (pointInPolygon(candidate, ccw)) {
+                return candidate
+            }
+        }
+        return poly[0]
+    }
 
     private data class ContourEntry(val index: Int, val points: List<Vec2>, val absArea: Double, val bounds: Rect2D)
 }

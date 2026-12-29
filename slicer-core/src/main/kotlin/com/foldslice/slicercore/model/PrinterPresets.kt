@@ -38,6 +38,7 @@ data class PrinterPreset(
     val hasActiveChamber: Boolean,
     val isDualNozzle: Boolean,
     val supportsVortek: Boolean,
+    val defaultHardenedNozzle: Boolean = true,
 ) {
     fun effectivePrintableBounds(hotendMode: HotendMode = if (isDualNozzle) HotendMode.LEFT else HotendMode.SINGLE): BoundingBox3 {
         val resolvedMode = if (!isDualNozzle) HotendMode.SINGLE else hotendMode
@@ -50,13 +51,31 @@ data class PrinterPreset(
             HotendMode.RIGHT ->
                 BoundingBox3(
                     min = Vec3(dualOverlapOffsetXMm, 0.0, 0.0),
-                    max = Vec3(dualOverlapOffsetXMm + rightNozzleWidthMm, printableDepthMm, printableHeightMm),
+                    max = Vec3(minOf(printableWidthMm, dualOverlapOffsetXMm + rightNozzleWidthMm), printableDepthMm, printableHeightMm),
                 )
             HotendMode.DUAL ->
                 BoundingBox3(
                     min = Vec3(dualOverlapOffsetXMm, 0.0, 0.0),
-                    max = Vec3(dualOverlapOffsetXMm + dualOverlapWidthMm, printableDepthMm, printableHeightMm),
+                    max = Vec3(minOf(printableWidthMm, dualOverlapOffsetXMm + dualOverlapWidthMm), printableDepthMm, printableHeightMm),
                 )
+        }
+    }
+
+    fun effectiveBoundsForHotendIndex(
+        hotendIndex: Int,
+        hotendMode: HotendMode = if (isDualNozzle) HotendMode.LEFT else HotendMode.SINGLE,
+    ): BoundingBox3 {
+        if (!isDualNozzle) {
+            return effectivePrintableBounds(HotendMode.SINGLE)
+        }
+        return when (hotendMode) {
+            HotendMode.DUAL ->
+                if (hotendIndex == 1) {
+                    effectivePrintableBounds(HotendMode.RIGHT)
+                } else {
+                    effectivePrintableBounds(HotendMode.LEFT)
+                }
+            else -> effectivePrintableBounds(hotendMode)
         }
     }
 
@@ -90,6 +109,7 @@ object BuiltInPrinters {
             hasActiveChamber = true,
             isDualNozzle = true,
             supportsVortek = true,
+            defaultHardenedNozzle = true,
         )
 
     val H2D: PrinterPreset =
@@ -111,6 +131,7 @@ object BuiltInPrinters {
             hasActiveChamber = true,
             isDualNozzle = true,
             supportsVortek = false,
+            defaultHardenedNozzle = true,
         )
 
     val H2S: PrinterPreset =
@@ -132,6 +153,7 @@ object BuiltInPrinters {
             hasActiveChamber = true,
             isDualNozzle = false,
             supportsVortek = false,
+            defaultHardenedNozzle = true,
         )
 
     val X1C: PrinterPreset =
@@ -150,6 +172,7 @@ object BuiltInPrinters {
             hasActiveChamber = false,
             isDualNozzle = false,
             supportsVortek = false,
+            defaultHardenedNozzle = true,
         )
 
     val P1S: PrinterPreset =
@@ -168,6 +191,7 @@ object BuiltInPrinters {
             hasActiveChamber = false,
             isDualNozzle = false,
             supportsVortek = false,
+            defaultHardenedNozzle = false,
         )
 
     val P1P: PrinterPreset =
@@ -186,6 +210,7 @@ object BuiltInPrinters {
             hasActiveChamber = false,
             isDualNozzle = false,
             supportsVortek = false,
+            defaultHardenedNozzle = false,
         )
 
     val A1: PrinterPreset =
@@ -204,6 +229,7 @@ object BuiltInPrinters {
             hasActiveChamber = false,
             isDualNozzle = false,
             supportsVortek = false,
+            defaultHardenedNozzle = false,
         )
 
     val A1_MINI: PrinterPreset =
@@ -222,6 +248,7 @@ object BuiltInPrinters {
             hasActiveChamber = false,
             isDualNozzle = false,
             supportsVortek = false,
+            defaultHardenedNozzle = false,
         )
 
     val DEFAULT: PrinterPreset = H2C
