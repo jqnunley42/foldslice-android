@@ -33,26 +33,40 @@ import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.foldslice.app.R
 import com.foldslice.app.data.AppThemeMode
 import com.foldslice.app.data.SavedOrcaProfile
 import com.foldslice.app.security.SavedPrinterProfile
 import com.foldslice.app.ui.components.AdvancedSettingsPane
+import com.foldslice.app.ui.components.CadScriptSheet
+import com.foldslice.app.ui.components.CadScriptSheetActions
 import com.foldslice.app.ui.components.CompactTransformQuickBar
 import com.foldslice.app.ui.components.EmptyPlateOverlayPrompt
 import com.foldslice.app.ui.components.FoldSliceDialogHost
+import com.foldslice.app.ui.components.HmsAlertsBanner
 import com.foldslice.app.ui.components.HorizontalLayerScrubberBar
+import com.foldslice.app.ui.components.HudOverflowActions
 import com.foldslice.app.ui.components.LayFlatPickBanner
+import com.foldslice.app.ui.components.PlateSwitcherBar
 import com.foldslice.app.ui.components.PrintSummaryHudCard
+import com.foldslice.app.ui.components.PrinterDialogActions
 import com.foldslice.app.ui.components.SimpleSettingsPane
+import com.foldslice.app.ui.components.SlicerWarningsBanner
 import com.foldslice.app.ui.components.StickyActionBar
 import com.foldslice.app.ui.components.ToolpathLegendStrip
 import com.foldslice.app.ui.components.TouchTransformDock
+import com.foldslice.app.ui.components.TransformDockActions
 import com.foldslice.app.ui.components.VaultResetNoticeBanner
 import com.foldslice.app.ui.components.VerticalLayerScrubberBar
 import com.foldslice.app.ui.components.ViewportTopHudBar
@@ -61,13 +75,17 @@ import com.foldslice.app.viewmodel.AdvancedSection
 import com.foldslice.app.viewmodel.DemoModelType
 import com.foldslice.app.viewmodel.FoldSliceUiState
 import com.foldslice.app.viewmodel.TransformTool
+import com.foldslice.bambulan.model.PrintControlCommand
+import com.foldslice.slicercore.calibration.CalibrationTestType
 import com.foldslice.slicercore.model.AmsUnitType
 import com.foldslice.slicercore.model.HotendMode
 import com.foldslice.slicercore.model.PlateType
 import com.foldslice.slicercore.model.SettingKey
 import com.foldslice.slicercore.model.SlicerConfig
+import com.foldslice.slicercore.model.SlicerWarning
 import com.foldslice.slicercore.model.StrengthPreset
 import com.foldslice.slicercore.transform.RotationAxis
+import com.foldslice.viewport3d.gl.ToolpathColorMode
 import com.foldslice.viewport3d.ui.BuildPlateViewport
 
 private const val COMPACT_VIEWPORT_FRACTION = 0.55f
@@ -77,6 +95,7 @@ private const val EXPANDED_SETTINGS_WEIGHT = 0.38f
 private val EXPANDED_SETTINGS_MAX_WIDTH = 460.dp
 private val MIN_TOUCH = 48.dp
 private val OVERLAY_PADDING = 10.dp
+private val DEFAULT_STICKY_BAR_HEIGHT = 72.dp
 
 data class FoldSliceActions(
     val onOpenImportPicker: () -> Unit,
@@ -90,7 +109,7 @@ data class FoldSliceActions(
     val onSelectTransformTool: (TransformTool) -> Unit,
     val onSetMoveStepMm: (Double) -> Unit,
     val onNudgeObject: (dx: Double, dy: Double, dz: Double) -> Unit,
-    val onRotate90: (RotationAxis) -> Unit,
+    val onRotate90: (RotationAxis, clockwise: Boolean) -> Unit,
     val onScalePercent: (Double) -> Unit,
     val onAutoLayFlat: () -> Unit,
     val onToggleLayFlatPickMode: () -> Unit,
@@ -140,6 +159,37 @@ data class FoldSliceActions(
     val onDismissDialog: () -> Unit,
     val onDismissSnackbar: () -> Unit,
     val onDismissVaultNotice: () -> Unit,
+    val onAddPlate: () -> Unit = {},
+    val onSelectPlate: (Int) -> Unit = {},
+    val onDeletePlate: (Int) -> Unit = {},
+    val onUndo: () -> Unit = {},
+    val onRedo: () -> Unit = {},
+    val onSetToolpathColorMode: (ToolpathColorMode) -> Unit = {},
+    val onSetDragMoveMode: (Boolean) -> Unit = {},
+    val onObjectDraggedOnPlate: (objectId: String, newX: Double, newY: Double) -> Unit = { _, _, _ -> },
+    val onObjectDragFinished: (objectId: String) -> Unit = {},
+    val onSetNonUniformScaleEnabled: (Boolean) -> Unit = {},
+    val onScaleAxes: (sxPercent: Double, syPercent: Double, szPercent: Double) -> Unit = { _, _, _ -> },
+    val onSetNozzleIsHardened: (Boolean) -> Unit = {},
+    val onSetSlotPaOverride: (slot1Based: Int, paK: Double?) -> Unit = { _, _ -> },
+    val onSyncAmsFromPrinter: () -> Unit = {},
+    val onOpenCalibrationDialog: () -> Unit = {},
+    val onGenerateCalibrationPlate: (CalibrationTestType, startTempC: Int, endTempC: Int) -> Unit = { _, _, _ -> },
+    val onOpenCadStudio: () -> Unit = {},
+    val onCloseCadStudio: () -> Unit = {},
+    val onUpdateCadSource: (String) -> Unit = {},
+    val onUpdateCadCustomizerParam: (name: String, value: String) -> Unit = { _, _ -> },
+    val onCompileCadScript: (userApprovedFreeCadExecution: Boolean) -> Unit = {},
+    val onPlaceCompiledCad: () -> Unit = {},
+    val onCopyCadErrorForGemini: () -> Unit = {},
+    val onSaveCompanionConfig: (url: String, token: String) -> Unit = { _, _ -> },
+    val onClearCompanionConfig: () -> Unit = {},
+    val onDiscoverPrinters: () -> Unit = {},
+    val onCancelPrinterDiscovery: () -> Unit = {},
+    val onSendPrintControl: (PrintControlCommand) -> Unit = {},
+    val onSetChamberLight: (Boolean) -> Unit = {},
+    val onRequestExportProject3mf: (share: Boolean) -> Unit = {},
+    val onRequestImportProject3mf: () -> Unit = {},
 )
 
 @Composable
@@ -158,6 +208,63 @@ fun FoldSliceApp(
         }
     }
 
+    val transformActions =
+        remember(actions) {
+            TransformDockActions(
+                onSelectObject = actions.onSelectObject,
+                onSelectTool = actions.onSelectTransformTool,
+                onSetMoveStep = actions.onSetMoveStepMm,
+                onNudge = actions.onNudgeObject,
+                onRotate90 = actions.onRotate90,
+                onScalePercent = actions.onScalePercent,
+                onScaleAxes = actions.onScaleAxes,
+                onSetDragMoveMode = actions.onSetDragMoveMode,
+                onSetNonUniformScaleEnabled = actions.onSetNonUniformScaleEnabled,
+                onUndo = actions.onUndo,
+                onRedo = actions.onRedo,
+                onAutoLayFlat = actions.onAutoLayFlat,
+                onToggleLayFlatPickMode = actions.onToggleLayFlatPickMode,
+                onCenter = actions.onCenterObject,
+                onAutoArrange = actions.onAutoArrange,
+                onDuplicate = actions.onDuplicateSelected,
+                onDelete = actions.onDeleteSelected,
+                onAssignAmsSlot = actions.onAssignObjectAmsSlot,
+                onAssignHotend = actions.onAssignObjectHotend,
+            )
+        }
+    val overflowActions =
+        remember(actions) {
+            HudOverflowActions(
+                onOpenCadStudio = actions.onOpenCadStudio,
+                onOpenCalibration = actions.onOpenCalibrationDialog,
+                onExportProject3mf = { actions.onRequestExportProject3mf(false) },
+                onImportProject3mf = actions.onRequestImportProject3mf,
+            )
+        }
+    val dialogActions =
+        remember(actions) {
+            PrinterDialogActions(
+                onDismissDialog = actions.onDismissDialog,
+                onImportMeshFile = actions.onImportMeshFile,
+                onLoadDemoModel = actions.onLoadDemoModel,
+                onSavePrinterProfile = actions.onSavePrinterProfile,
+                onForgetPrinterPin = actions.onForgetPrinterPin,
+                onClearPrinterProfile = actions.onClearPrinterProfile,
+                onRefreshTelemetry = actions.onRefreshTelemetry,
+                onApproveTofu = actions.onApproveTofu,
+                onTrustNewCertAfterMismatch = actions.onTrustNewCertAfterMismatch,
+                onRejectCertificate = actions.onRejectCertificate,
+                onOpenBambuHandy = actions.onOpenBambuHandy,
+                onDiscoverPrinters = actions.onDiscoverPrinters,
+                onCancelPrinterDiscovery = actions.onCancelPrinterDiscovery,
+                onSendPrintControl = actions.onSendPrintControl,
+                onSetChamberLight = actions.onSetChamberLight,
+                onSaveCompanionConfig = actions.onSaveCompanionConfig,
+                onClearCompanionConfig = actions.onClearCompanionConfig,
+                onGenerateCalibrationPlate = actions.onGenerateCalibrationPlate,
+            )
+        }
+
     Surface(
         modifier =
         modifier
@@ -171,11 +278,15 @@ fun FoldSliceApp(
                 CompactCoverStudioLayout(
                     state = state,
                     actions = actions,
+                    transformActions = transformActions,
+                    overflowActions = overflowActions,
                 )
             } else {
                 ExpandedFoldStudioLayout(
                     state = state,
                     actions = actions,
+                    transformActions = transformActions,
+                    overflowActions = overflowActions,
                 )
             }
 
@@ -189,153 +300,176 @@ fun FoldSliceApp(
         }
     }
 
-    FoldSliceDialogHost(
-        state = state,
-        onDismissDialog = actions.onDismissDialog,
-        onImportMeshFile = actions.onImportMeshFile,
-        onLoadDemoModel = actions.onLoadDemoModel,
-        onSavePrinterProfile = actions.onSavePrinterProfile,
-        onForgetPrinterPin = actions.onForgetPrinterPin,
-        onClearPrinterProfile = actions.onClearPrinterProfile,
-        onRefreshTelemetry = actions.onRefreshTelemetry,
-        onApproveTofu = actions.onApproveTofu,
-        onTrustNewCertAfterMismatch = actions.onTrustNewCertAfterMismatch,
-        onRejectCertificate = actions.onRejectCertificate,
-        onOpenBambuHandy = actions.onOpenBambuHandy,
-    )
+    FoldSliceDialogHost(state = state, actions = dialogActions)
+
+    if (state.cadStudio.isOpen) {
+        val cadActions =
+            remember(actions) {
+                CadScriptSheetActions(
+                    onDismiss = actions.onCloseCadStudio,
+                    onUpdateSource = actions.onUpdateCadSource,
+                    onUpdateParam = actions.onUpdateCadCustomizerParam,
+                    onCompile = actions.onCompileCadScript,
+                    onPlaceOnPlate = actions.onPlaceCompiledCad,
+                    onCopyErrorForGemini = actions.onCopyCadErrorForGemini,
+                    onSaveCompanionConfig = actions.onSaveCompanionConfig,
+                    onClearCompanionConfig = actions.onClearCompanionConfig,
+                )
+            }
+        CadScriptSheet(studio = state.cadStudio, actions = cadActions)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CompactCoverStudioLayout(state: FoldSliceUiState, actions: FoldSliceActions) {
+private fun CompactCoverStudioLayout(
+    state: FoldSliceUiState,
+    actions: FoldSliceActions,
+    transformActions: TransformDockActions,
+    overflowActions: HudOverflowActions,
+) {
     val scaffoldState = rememberBottomSheetScaffoldState()
+    val density = LocalDensity.current
+    var stickyBarHeight by remember { mutableStateOf(DEFAULT_STICKY_BAR_HEIGHT) }
+    val mergedWarnings = rememberMergedWarnings(state)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val totalHeight = maxHeight
         val viewportHeight = totalHeight * COMPACT_VIEWPORT_FRACTION
-        val sheetPeekHeight = totalHeight * COMPACT_SHEET_FRACTION
+        val sheetPeekHeight = (totalHeight * COMPACT_SHEET_FRACTION).coerceAtLeast(stickyBarHeight + 120.dp)
 
-        BottomSheetScaffold(
-            scaffoldState = scaffoldState,
-            sheetPeekHeight = sheetPeekHeight,
-            sheetContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-            sheetContent = {
-                Column(
-                    modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = totalHeight * 0.88f),
-                ) {
-                    SettingsPanelContent(
-                        state = state,
-                        actions = actions,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-        ) { _ ->
-            Column(modifier = Modifier.fillMaxSize()) {
-                val resetNotice = state.vaultResetNotice
-                if (!resetNotice.isNullOrBlank()) {
-                    VaultResetNoticeBanner(
-                        notice = resetNotice,
-                        onDismiss = actions.onDismissVaultNotice,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                    )
-                }
-                Box(
-                    modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .height(viewportHeight),
-                ) {
-                    ViewportCanvas(
-                        state = state,
-                        actions = actions,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-
-                    ViewportTopHudBar(
-                        state = state,
-                        onOpenImportPicker = actions.onOpenImportPicker,
-                        onToggleOverhangHeatTint = actions.onToggleOverhangHeatTint,
-                        onResetCamera = actions.onResetCamera,
-                        onOpenPrinterDialog = actions.onOpenPrinterDialog,
-                        onSelectThemeMode = actions.onSelectThemeMode,
-                        modifier =
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(OVERLAY_PADDING),
-                    )
-
-                    if (state.isLayFlatPickMode) {
-                        LayFlatPickBanner(
-                            onCancel = actions.onToggleLayFlatPickMode,
-                            modifier =
-                            Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 68.dp, start = OVERLAY_PADDING, end = OVERLAY_PADDING),
-                        )
-                    } else if (state.objects.isEmpty()) {
-                        EmptyPlateOverlayPrompt(
-                            onOpenImportPicker = actions.onOpenImportPicker,
-                            onLoadCalibrationCube = { actions.onLoadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM) },
-                            modifier =
-                            Modifier
-                                .align(Alignment.Center)
-                                .padding(OVERLAY_PADDING),
-                        )
-                    }
-
+        Box(modifier = Modifier.fillMaxSize()) {
+            BottomSheetScaffold(
+                scaffoldState = scaffoldState,
+                sheetPeekHeight = sheetPeekHeight,
+                sheetContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                sheetContent = {
                     Column(
                         modifier =
                         Modifier
-                            .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(OVERLAY_PADDING),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                            .heightIn(max = totalHeight * 0.88f),
                     ) {
-                        val plate = state.slicedPlate
-                        if (plate != null && state.showToolpathPreview) {
-                            val currentZ =
-                                plate.layers
-                                    .getOrNull(state.selectedLayerIndex)
-                                    ?.zHeightMm
-                                    ?: 0.0
-                            PrintSummaryHudCard(summary = plate.summary)
-                            HorizontalLayerScrubberBar(
-                                selectedLayerIndex = state.selectedLayerIndex,
-                                layerCount = state.layerCount,
-                                currentZHeightMm = currentZ,
-                                onLayerSelected = actions.onSelectLayer,
+                        SettingsPanelContent(
+                            state = state,
+                            actions = actions,
+                            showStickyActionBar = false,
+                            bottomContentPadding = stickyBarHeight,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+            ) { _ ->
+                Column(modifier = Modifier.fillMaxSize()) {
+                    val resetNotice = state.vaultResetNotice
+                    if (!resetNotice.isNullOrBlank()) {
+                        VaultResetNoticeBanner(
+                            notice = resetNotice,
+                            onDismiss = actions.onDismissVaultNotice,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                    Box(
+                        modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(viewportHeight),
+                    ) {
+                        ViewportCanvas(state = state, actions = actions, modifier = Modifier.fillMaxSize())
+
+                        ViewportTopOverlayStack(
+                            state = state,
+                            actions = actions,
+                            overflowActions = overflowActions,
+                            mergedWarnings = emptyList(),
+                            spacing = 6.dp,
+                            modifier =
+                            Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(OVERLAY_PADDING),
+                        )
+
+                        if (!state.isLayFlatPickMode && state.objects.isEmpty()) {
+                            EmptyPlateOverlayPrompt(
+                                onOpenImportPicker = actions.onOpenImportPicker,
+                                onLoadCalibrationCube = { actions.onLoadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM) },
+                                modifier =
+                                Modifier
+                                    .align(Alignment.Center)
+                                    .padding(OVERLAY_PADDING),
                             )
-                            ToolpathLegendStrip(
-                                showTravelMoves = state.showTravelMoves,
-                                onToggleTravelMoves = actions.onToggleTravelMoves,
-                            )
-                        } else {
-                            CompactTransformQuickBar(
-                                hasSelection = state.selectedObject != null,
-                                isLayFlatPickMode = state.isLayFlatPickMode,
-                                onNudgeX = { dx -> actions.onNudgeObject(dx, 0.0, 0.0) },
-                                onRotateZ90 = { actions.onRotate90(RotationAxis.Z) },
-                                onAutoLayFlat = actions.onAutoLayFlat,
-                                onToggleLayFlatPickMode = actions.onToggleLayFlatPickMode,
-                                onCenter = actions.onCenterObject,
-                                onAutoArrange = actions.onAutoArrange,
-                                onDelete = actions.onDeleteSelected,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                        }
+
+                        Column(
+                            modifier =
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(OVERLAY_PADDING),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (mergedWarnings.isNotEmpty() && state.slicedPlate != null && state.showToolpathPreview) {
+                                SlicerWarningsBanner(warnings = mergedWarnings)
+                            }
+                            val plate = state.slicedPlate
+                            if (plate != null && state.showToolpathPreview) {
+                                PrintSummaryHudCard(summary = plate.summary)
+                                HorizontalLayerScrubberBar(
+                                    selectedLayerIndex = state.selectedLayerIndex,
+                                    layerCount = state.layerCount,
+                                    currentZHeightMm = state.selectedLayerZHeightMm,
+                                    onLayerSelected = actions.onSelectLayer,
+                                )
+                                ToolpathLegendStrip(
+                                    showTravelMoves = state.showTravelMoves,
+                                    onToggleTravelMoves = actions.onToggleTravelMoves,
+                                    colorMode = state.toolpathColorMode,
+                                    onSelectColorMode = actions.onSetToolpathColorMode,
+                                )
+                            } else {
+                                CompactTransformQuickBar(
+                                    state = state,
+                                    actions = transformActions,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
                 }
             }
+
+            // Hoisted persistent CTA bar so Slice/Preview/Export/Send stays one tap away regardless of sheet state.
+            StickyActionBar(
+                state = state,
+                onSlicePlate = actions.onSlicePlate,
+                onCancelSlice = actions.onCancelSlice,
+                onToggleToolpathPreview = actions.onToggleToolpathPreview,
+                onExport3mf = actions.onExport3mf,
+                onExportRawGcode = actions.onExportRawGcode,
+                onSendToPrinter = actions.onSendToPrinter,
+                modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .onSizeChanged { size ->
+                        val measured = with(density) { size.height.toDp() }
+                        if (measured > 0.dp && measured != stickyBarHeight) {
+                            stickyBarHeight = measured
+                        }
+                    },
+            )
         }
     }
 }
 
 @Composable
-private fun ExpandedFoldStudioLayout(state: FoldSliceUiState, actions: FoldSliceActions) {
+private fun ExpandedFoldStudioLayout(
+    state: FoldSliceUiState,
+    actions: FoldSliceActions,
+    transformActions: TransformDockActions,
+    overflowActions: HudOverflowActions,
+) {
+    val mergedWarnings = rememberMergedWarnings(state)
     Column(modifier = Modifier.fillMaxSize()) {
         val resetNotice = state.vaultResetNotice
         if (!resetNotice.isNullOrBlank()) {
@@ -357,34 +491,22 @@ private fun ExpandedFoldStudioLayout(state: FoldSliceUiState, actions: FoldSlice
                     .weight(EXPANDED_VIEWPORT_WEIGHT)
                     .fillMaxHeight(),
             ) {
-                ViewportCanvas(
+                ViewportCanvas(state = state, actions = actions, modifier = Modifier.fillMaxSize())
+
+                ViewportTopOverlayStack(
                     state = state,
                     actions = actions,
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                ViewportTopHudBar(
-                    state = state,
-                    onOpenImportPicker = actions.onOpenImportPicker,
-                    onToggleOverhangHeatTint = actions.onToggleOverhangHeatTint,
-                    onResetCamera = actions.onResetCamera,
-                    onOpenPrinterDialog = actions.onOpenPrinterDialog,
-                    onSelectThemeMode = actions.onSelectThemeMode,
+                    overflowActions = overflowActions,
+                    mergedWarnings = mergedWarnings,
+                    spacing = 8.dp,
                     modifier =
                     Modifier
                         .align(Alignment.TopCenter)
+                        .fillMaxWidth()
                         .padding(12.dp),
                 )
 
-                if (state.isLayFlatPickMode) {
-                    LayFlatPickBanner(
-                        onCancel = actions.onToggleLayFlatPickMode,
-                        modifier =
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 74.dp, start = 12.dp, end = 12.dp),
-                    )
-                } else if (state.objects.isEmpty()) {
+                if (!state.isLayFlatPickMode && state.objects.isEmpty()) {
                     EmptyPlateOverlayPrompt(
                         onOpenImportPicker = actions.onOpenImportPicker,
                         onLoadCalibrationCube = { actions.onLoadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM) },
@@ -397,15 +519,10 @@ private fun ExpandedFoldStudioLayout(state: FoldSliceUiState, actions: FoldSlice
 
                 val plate = state.slicedPlate
                 if (plate != null && state.showToolpathPreview) {
-                    val currentZ =
-                        plate.layers
-                            .getOrNull(state.selectedLayerIndex)
-                            ?.zHeightMm
-                            ?: 0.0
                     VerticalLayerScrubberBar(
                         selectedLayerIndex = state.selectedLayerIndex,
                         layerCount = state.layerCount,
-                        currentZHeightMm = currentZ,
+                        currentZHeightMm = state.selectedLayerZHeightMm,
                         onLayerSelected = actions.onSelectLayer,
                         modifier =
                         Modifier
@@ -425,30 +542,19 @@ private fun ExpandedFoldStudioLayout(state: FoldSliceUiState, actions: FoldSlice
                         ToolpathLegendStrip(
                             showTravelMoves = state.showTravelMoves,
                             onToggleTravelMoves = actions.onToggleTravelMoves,
+                            colorMode = state.toolpathColorMode,
+                            onSelectColorMode = actions.onSetToolpathColorMode,
                         )
                     }
-                } else if (state.selectedObject != null) {
+                } else if (state.selectedObject != null || state.canUndo || state.canRedo) {
                     TouchTransformDock(
                         state = state,
-                        onSelectObject = actions.onSelectObject,
-                        onSelectTool = actions.onSelectTransformTool,
-                        onSetMoveStep = actions.onSetMoveStepMm,
-                        onNudge = actions.onNudgeObject,
-                        onRotate90 = actions.onRotate90,
-                        onScalePercent = actions.onScalePercent,
-                        onAutoLayFlat = actions.onAutoLayFlat,
-                        onToggleLayFlatPickMode = actions.onToggleLayFlatPickMode,
-                        onCenter = actions.onCenterObject,
-                        onAutoArrange = actions.onAutoArrange,
-                        onDuplicate = actions.onDuplicateSelected,
-                        onDelete = actions.onDeleteSelected,
-                        onAssignAmsSlot = actions.onAssignObjectAmsSlot,
-                        onAssignHotend = actions.onAssignObjectHotend,
+                        actions = transformActions,
                         modifier =
                         Modifier
                             .align(Alignment.BottomStart)
                             .padding(12.dp)
-                            .widthIn(max = 560.dp),
+                            .widthIn(max = 580.dp),
                     )
                 }
             }
@@ -466,12 +572,65 @@ private fun ExpandedFoldStudioLayout(state: FoldSliceUiState, actions: FoldSlice
                 SettingsPanelContent(
                     state = state,
                     actions = actions,
+                    showStickyActionBar = true,
+                    bottomContentPadding = 0.dp,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
         }
     }
 }
+
+@Composable
+private fun ViewportTopOverlayStack(
+    state: FoldSliceUiState,
+    actions: FoldSliceActions,
+    overflowActions: HudOverflowActions,
+    mergedWarnings: List<SlicerWarning>,
+    spacing: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(spacing),
+    ) {
+        ViewportTopHudBar(
+            state = state,
+            onOpenImportPicker = actions.onOpenImportPicker,
+            onToggleOverhangHeatTint = actions.onToggleOverhangHeatTint,
+            onResetCamera = actions.onResetCamera,
+            onOpenPrinterDialog = actions.onOpenPrinterDialog,
+            onSelectThemeMode = actions.onSelectThemeMode,
+            overflowActions = overflowActions,
+        )
+        PlateSwitcherBar(
+            plates = state.plates,
+            activePlateIndex = state.activePlateIndex,
+            onSelectPlate = actions.onSelectPlate,
+            onAddPlate = actions.onAddPlate,
+            onDeletePlate = actions.onDeletePlate,
+        )
+        val hmsAlerts = state.lastTelemetry?.hmsAlerts.orEmpty()
+        if (hmsAlerts.isNotEmpty()) {
+            HmsAlertsBanner(
+                alerts = hmsAlerts,
+                onInspectAlerts = actions.onOpenPrinterDialog,
+            )
+        }
+        if (mergedWarnings.isNotEmpty()) {
+            SlicerWarningsBanner(warnings = mergedWarnings)
+        }
+        if (state.isLayFlatPickMode) {
+            LayFlatPickBanner(onCancel = actions.onToggleLayFlatPickMode)
+        }
+    }
+}
+
+@Composable
+private fun rememberMergedWarnings(state: FoldSliceUiState): List<SlicerWarning> =
+    remember(state.preSliceWarnings, state.activePlateWarnings) {
+        (state.preSliceWarnings + state.activePlateWarnings).distinctBy { it.code to it.message }
+    }
 
 @Composable
 private fun ViewportCanvas(state: FoldSliceUiState, actions: FoldSliceActions, modifier: Modifier = Modifier) {
@@ -493,12 +652,22 @@ private fun ViewportCanvas(state: FoldSliceUiState, actions: FoldSliceActions, m
         slotColorsHex = state.slotColorsHex,
         resetCameraTrigger = state.resetCameraTrigger,
         contentDescription = stringResource(R.string.viewport_content_description),
+        colorMode = state.toolpathColorMode,
+        isDragMoveMode = state.isDragMoveMode,
+        onObjectDraggedOnPlate = actions.onObjectDraggedOnPlate,
+        onObjectDragFinished = actions.onObjectDragFinished,
         modifier = modifier,
     )
 }
 
 @Composable
-private fun SettingsPanelContent(state: FoldSliceUiState, actions: FoldSliceActions, modifier: Modifier = Modifier) {
+private fun SettingsPanelContent(
+    state: FoldSliceUiState,
+    actions: FoldSliceActions,
+    showStickyActionBar: Boolean,
+    bottomContentPadding: Dp,
+    modifier: Modifier = Modifier,
+) {
     Column(modifier = modifier) {
         SingleChoiceSegmentedButtonRow(
             modifier =
@@ -531,7 +700,14 @@ private fun SettingsPanelContent(state: FoldSliceUiState, actions: FoldSliceActi
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(PaddingValues(horizontal = 12.dp, vertical = 12.dp)),
+                .padding(
+                    PaddingValues(
+                        start = 12.dp,
+                        top = 12.dp,
+                        end = 12.dp,
+                        bottom = 12.dp + bottomContentPadding,
+                    ),
+                ),
         ) {
             if (state.isAdvancedMode) {
                 AdvancedSettingsPane(
@@ -550,6 +726,8 @@ private fun SettingsPanelContent(state: FoldSliceUiState, actions: FoldSliceActi
                     onRequestExportOrcaJson = actions.onRequestExportOrcaJson,
                     onLoadSavedOrcaProfile = actions.onLoadSavedOrcaProfile,
                     onDeleteSavedOrcaProfile = actions.onDeleteSavedOrcaProfile,
+                    onSetSlotPaOverride = actions.onSetSlotPaOverride,
+                    onSyncAmsFromPrinter = actions.onSyncAmsFromPrinter,
                 )
             } else {
                 SimpleSettingsPane(
@@ -562,18 +740,22 @@ private fun SettingsPanelContent(state: FoldSliceUiState, actions: FoldSliceActi
                     onSelectStrengthPreset = actions.onSelectStrengthPreset,
                     onSelectPlateType = actions.onSelectPlateType,
                     onUpdateConfig = actions.onUpdateConfig,
+                    onSetNozzleIsHardened = actions.onSetNozzleIsHardened,
+                    onSyncAmsFromPrinter = actions.onSyncAmsFromPrinter,
                 )
             }
         }
 
-        StickyActionBar(
-            state = state,
-            onSlicePlate = actions.onSlicePlate,
-            onCancelSlice = actions.onCancelSlice,
-            onToggleToolpathPreview = actions.onToggleToolpathPreview,
-            onExport3mf = actions.onExport3mf,
-            onExportRawGcode = actions.onExportRawGcode,
-            onSendToPrinter = actions.onSendToPrinter,
-        )
+        if (showStickyActionBar) {
+            StickyActionBar(
+                state = state,
+                onSlicePlate = actions.onSlicePlate,
+                onCancelSlice = actions.onCancelSlice,
+                onToggleToolpathPreview = actions.onToggleToolpathPreview,
+                onExport3mf = actions.onExport3mf,
+                onExportRawGcode = actions.onExportRawGcode,
+                onSendToPrinter = actions.onSendToPrinter,
+            )
+        }
     }
 }

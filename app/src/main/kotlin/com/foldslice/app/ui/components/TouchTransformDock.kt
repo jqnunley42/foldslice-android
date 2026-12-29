@@ -1,11 +1,15 @@
 package com.foldslice.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,26 +19,34 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FilterCenterFocus
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.ZoomOutMap
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,55 +55,81 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.foldslice.app.ui.theme.parseHexColor
 import com.foldslice.app.viewmodel.FoldSliceUiState
 import com.foldslice.app.viewmodel.TransformTool
+import com.foldslice.slicercore.model.PlateObject
 import com.foldslice.slicercore.transform.RotationAxis
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private const val DOCK_ALPHA = 0.90f
 private val MIN_TOUCH = 48.dp
+private val EDGE_FADE_WIDTH = 24.dp
 private val SCALE_PRESETS = listOf(50, 100, 125, 150, 200)
-private val MOVE_STEPS_MM = listOf(1.0, 10.0)
-private const val MIN_SLIDER_SCALE = 25f
-private const val MAX_SLIDER_SCALE = 300f
+private val MOVE_STEPS_MM = listOf(0.1, 1.0, 10.0)
+private const val MIN_SLIDER_SCALE = 10f
+private const val MAX_SLIDER_SCALE = 500f
+private const val PERCENT_SCALE_FACTOR = 100.0
+private const val MIN_MM_VALUE = -500.0
+private const val MAX_MM_VALUE = 500.0
+private const val TENTHS_FACTOR = 10.0
+
+private data class DecimalEditRequest(
+    val title: String,
+    val unit: String,
+    val initialValue: Double,
+    val minValue: Double,
+    val maxValue: Double,
+    val onConfirm: (Double) -> Unit,
+)
+
+data class TransformDockActions(
+    val onSelectObject: (String?) -> Unit,
+    val onSelectTool: (TransformTool) -> Unit,
+    val onSetMoveStep: (Double) -> Unit,
+    val onNudge: (dx: Double, dy: Double, dz: Double) -> Unit,
+    val onRotate90: (RotationAxis, clockwise: Boolean) -> Unit,
+    val onScalePercent: (Double) -> Unit,
+    val onScaleAxes: (sxPercent: Double, syPercent: Double, szPercent: Double) -> Unit,
+    val onSetDragMoveMode: (Boolean) -> Unit,
+    val onSetNonUniformScaleEnabled: (Boolean) -> Unit,
+    val onUndo: () -> Unit,
+    val onRedo: () -> Unit,
+    val onAutoLayFlat: () -> Unit,
+    val onToggleLayFlatPickMode: () -> Unit,
+    val onCenter: () -> Unit,
+    val onAutoArrange: () -> Unit,
+    val onDuplicate: () -> Unit,
+    val onDelete: () -> Unit,
+    val onAssignAmsSlot: (Int) -> Unit,
+    val onAssignHotend: (Int) -> Unit,
+)
 
 /**
  * Full tactile floating Touch Transform Dock for the expanded unfolded 2-pane studio.
  *
- * Exposes large >= 48dp touch targets for Move, Rotate 90°, Lay Flat (auto + face-pick),
- * Scale %, Center, Auto-Arrange, Duplicate, Delete, and per-object AMS / H2C Hotend assignment.
+ * Exposes >= 48dp touch targets for Undo/Redo, Drag-on-Plate, decimal Move/Scale editors,
+ * non-uniform X/Y/Z scale, Rotate ±90° X/Y/Z, Lay Flat, Center, Arrange, and AMS/Hotend assignment.
  */
 @Composable
-fun TouchTransformDock(
-    state: FoldSliceUiState,
-    onSelectObject: (String?) -> Unit,
-    onSelectTool: (TransformTool) -> Unit,
-    onSetMoveStep: (Double) -> Unit,
-    onNudge: (dx: Double, dy: Double, dz: Double) -> Unit,
-    onRotate90: (RotationAxis) -> Unit,
-    onScalePercent: (Double) -> Unit,
-    onAutoLayFlat: () -> Unit,
-    onToggleLayFlatPickMode: () -> Unit,
-    onCenter: () -> Unit,
-    onAutoArrange: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit,
-    onAssignAmsSlot: (Int) -> Unit,
-    onAssignHotend: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
+fun TouchTransformDock(state: FoldSliceUiState, actions: TransformDockActions, modifier: Modifier = Modifier) {
     val selected = state.selectedObject ?: return
     var selectedAxis by remember { mutableStateOf(RotationAxis.X) }
+    var decimalEdit by remember { mutableStateOf<DecimalEditRequest?>(null) }
+    val fadeColor = MaterialTheme.colorScheme.surfaceContainerHigh
 
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = DOCK_ALPHA),
+        color = fadeColor.copy(alpha = DOCK_ALPHA),
         tonalElevation = 5.dp,
     ) {
         Column(
@@ -99,16 +137,13 @@ fun TouchTransformDock(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state.objects.size > 1) {
-                ObjectSelectorRow(state = state, selectedId = selected.id, onSelectObject = onSelectObject)
+                ObjectSelectorRow(state = state, selectedId = selected.id, fadeColor = fadeColor, onSelectObject = actions.onSelectObject)
             }
 
             TransformToolBar(
-                activeTool = state.activeTransformTool,
-                onSelectTool = onSelectTool,
-                onCenter = onCenter,
-                onAutoArrange = onAutoArrange,
-                onDuplicate = onDuplicate,
-                onDelete = onDelete,
+                state = state,
+                fadeColor = fadeColor,
+                actions = actions,
             )
 
             when (state.activeTransformTool) {
@@ -117,28 +152,36 @@ fun TouchTransformDock(
                         selectedAxis = selectedAxis,
                         onSelectAxis = { selectedAxis = it },
                         moveStepMm = state.moveStepMm,
-                        onSetMoveStep = onSetMoveStep,
-                        positionValueMm =
-                        when (selectedAxis) {
-                            RotationAxis.X -> selected.transform.translationX
-                            RotationAxis.Y -> selected.transform.translationY
-                            RotationAxis.Z -> selected.transform.translationZ
-                        },
-                        onNudge = onNudge,
+                        onSetMoveStep = actions.onSetMoveStep,
+                        selected = selected,
+                        fadeColor = fadeColor,
+                        onNudge = actions.onNudge,
+                        onOpenDecimalEdit = { decimalEdit = it },
                     )
                 }
-                TransformTool.ROTATE -> RotateToolControls(onRotate90 = onRotate90)
+                TransformTool.ROTATE -> {
+                    RotateToolControls(
+                        selected = selected,
+                        fadeColor = fadeColor,
+                        onRotate90 = actions.onRotate90,
+                    )
+                }
                 TransformTool.LAY_FLAT -> {
                     LayFlatToolControls(
                         isPickMode = state.isLayFlatPickMode,
-                        onAutoLayFlat = onAutoLayFlat,
-                        onToggleLayFlatPickMode = onToggleLayFlatPickMode,
+                        onAutoLayFlat = actions.onAutoLayFlat,
+                        onToggleLayFlatPickMode = actions.onToggleLayFlatPickMode,
                     )
                 }
                 TransformTool.SCALE -> {
                     ScaleToolControls(
-                        scalePercent = selected.transform.scaleXPercent,
-                        onScalePercent = onScalePercent,
+                        selected = selected,
+                        isNonUniform = state.isNonUniformScaleEnabled,
+                        onToggleNonUniform = actions.onSetNonUniformScaleEnabled,
+                        onScaleUniform = actions.onScalePercent,
+                        onScaleAxes = actions.onScaleAxes,
+                        fadeColor = fadeColor,
+                        onOpenDecimalEdit = { decimalEdit = it },
                     )
                 }
             }
@@ -147,20 +190,65 @@ fun TouchTransformDock(
                 state = state,
                 assignedSlot = selected.amsSlot1Based,
                 assignedHotend = selected.hotendIndex,
-                onAssignAmsSlot = onAssignAmsSlot,
-                onAssignHotend = onAssignHotend,
+                fadeColor = fadeColor,
+                onAssignAmsSlot = actions.onAssignAmsSlot,
+                onAssignHotend = actions.onAssignHotend,
+            )
+        }
+    }
+
+    decimalEdit?.let { request ->
+        DecimalValueInputDialog(
+            request = request,
+            onDismiss = { decimalEdit = null },
+        )
+    }
+}
+
+@Composable
+private fun HorizontalEdgeFadeRow(
+    fadeColor: Color,
+    modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(6.dp),
+    content: @Composable RowScope.() -> Unit,
+) {
+    Box(modifier = modifier) {
+        Row(
+            modifier =
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scrollState),
+            horizontalArrangement = horizontalArrangement,
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
+        if (scrollState.canScrollBackward) {
+            Box(
+                modifier =
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .width(EDGE_FADE_WIDTH)
+                    .heightIn(min = MIN_TOUCH)
+                    .background(Brush.horizontalGradient(listOf(fadeColor, Color.Transparent))),
+            )
+        }
+        if (scrollState.canScrollForward) {
+            Box(
+                modifier =
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(EDGE_FADE_WIDTH)
+                    .heightIn(min = MIN_TOUCH)
+                    .background(Brush.horizontalGradient(listOf(Color.Transparent, fadeColor))),
             )
         }
     }
 }
 
 @Composable
-private fun ObjectSelectorRow(state: FoldSliceUiState, selectedId: String, onSelectObject: (String?) -> Unit) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+private fun ObjectSelectorRow(state: FoldSliceUiState, selectedId: String, fadeColor: Color, onSelectObject: (String?) -> Unit) {
+    HorizontalEdgeFadeRow(fadeColor = fadeColor) {
         state.objects.forEach { obj ->
             FilterChip(
                 selected = obj.id == selectedId,
@@ -173,19 +261,35 @@ private fun ObjectSelectorRow(state: FoldSliceUiState, selectedId: String, onSel
 }
 
 @Composable
-private fun TransformToolBar(
-    activeTool: TransformTool,
-    onSelectTool: (TransformTool) -> Unit,
-    onCenter: () -> Unit,
-    onAutoArrange: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+private fun TransformToolBar(state: FoldSliceUiState, fadeColor: Color, actions: TransformDockActions) {
+    HorizontalEdgeFadeRow(fadeColor = fadeColor) {
+        IconButton(
+            onClick = actions.onUndo,
+            enabled = state.canUndo,
+            modifier =
+            Modifier
+                .size(MIN_TOUCH)
+                .semantics { contentDescription = "Undo" },
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null)
+        }
+        IconButton(
+            onClick = actions.onRedo,
+            enabled = state.canRedo,
+            modifier =
+            Modifier
+                .size(MIN_TOUCH)
+                .semantics { contentDescription = "Redo" },
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = null)
+        }
+        FilterChip(
+            selected = state.isDragMoveMode,
+            onClick = { actions.onSetDragMoveMode(!state.isDragMoveMode) },
+            label = { Text("Drag") },
+            leadingIcon = { Icon(Icons.Rounded.PanTool, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            modifier = Modifier.heightIn(min = MIN_TOUCH),
+        )
         TransformTool.entries.forEach { tool ->
             val icon =
                 when (tool) {
@@ -195,28 +299,27 @@ private fun TransformToolBar(
                     TransformTool.SCALE -> Icons.Rounded.ZoomOutMap
                 }
             FilterChip(
-                selected = activeTool == tool,
-                onClick = { onSelectTool(tool) },
+                selected = state.activeTransformTool == tool,
+                onClick = { actions.onSelectTool(tool) },
                 label = { Text(tool.label) },
                 leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 modifier = Modifier.heightIn(min = MIN_TOUCH),
             )
         }
-
         AssistChip(
-            onClick = onCenter,
+            onClick = actions.onCenter,
             label = { Text("Center") },
             leadingIcon = { Icon(Icons.Rounded.FilterCenterFocus, contentDescription = null, modifier = Modifier.size(18.dp)) },
             modifier = Modifier.heightIn(min = MIN_TOUCH),
         )
         AssistChip(
-            onClick = onAutoArrange,
+            onClick = actions.onAutoArrange,
             label = { Text("Arrange") },
             leadingIcon = { Icon(Icons.Rounded.GridView, contentDescription = null, modifier = Modifier.size(18.dp)) },
             modifier = Modifier.heightIn(min = MIN_TOUCH),
         )
         IconButton(
-            onClick = onDuplicate,
+            onClick = actions.onDuplicate,
             modifier =
             Modifier
                 .size(MIN_TOUCH)
@@ -225,7 +328,7 @@ private fun TransformToolBar(
             Icon(Icons.Rounded.ContentCopy, contentDescription = null)
         }
         IconButton(
-            onClick = onDelete,
+            onClick = actions.onDelete,
             modifier =
             Modifier
                 .size(MIN_TOUCH)
@@ -237,17 +340,42 @@ private fun TransformToolBar(
 }
 
 @Composable
-private fun RotateToolControls(onRotate90: (RotationAxis) -> Unit) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+private fun RotateToolControls(selected: PlateObject, fadeColor: Color, onRotate90: (RotationAxis, clockwise: Boolean) -> Unit) {
+    HorizontalEdgeFadeRow(fadeColor = fadeColor, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         RotationAxis.entries.forEach { axis ->
-            FilledTonalButton(
-                onClick = { onRotate90(axis) },
-                modifier = Modifier.heightIn(min = MIN_TOUCH),
-            ) {
-                Text("${axis.name} +90°")
+            val deg =
+                when (axis) {
+                    RotationAxis.X -> selected.transform.rotationXDeg
+                    RotationAxis.Y -> selected.transform.rotationYDeg
+                    RotationAxis.Z -> selected.transform.rotationZDeg
+                }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(
+                    onClick = { onRotate90(axis, true) },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                ) {
+                    Text("${axis.name} −90°")
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                        Text(
+                            text = String.format(Locale.US, "%.1f°", deg),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                FilledTonalButton(
+                    onClick = { onRotate90(axis, false) },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                ) {
+                    Text("${axis.name} +90°")
+                }
             }
         }
     }
@@ -290,39 +418,132 @@ private fun LayFlatToolControls(isPickMode: Boolean, onAutoLayFlat: () -> Unit, 
 }
 
 @Composable
-private fun ScaleToolControls(scalePercent: Double, onScalePercent: (Double) -> Unit) {
-    val scalePct = scalePercent.toFloat().coerceIn(MIN_SLIDER_SCALE, MAX_SLIDER_SCALE)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+private fun ScaleToolControls(
+    selected: PlateObject,
+    isNonUniform: Boolean,
+    onToggleNonUniform: (Boolean) -> Unit,
+    onScaleUniform: (Double) -> Unit,
+    onScaleAxes: (Double, Double, Double) -> Unit,
+    fadeColor: Color,
+    onOpenDecimalEdit: (DecimalEditRequest) -> Unit,
+) {
+    val sx = selected.transform.scaleXPercent
+    val sy = selected.transform.scaleYPercent
+    val sz = selected.transform.scaleZPercent
+    val dimX = selected.mesh.bounds.sizeX * (sx / PERCENT_SCALE_FACTOR)
+    val dimY = selected.mesh.bounds.sizeY * (sy / PERCENT_SCALE_FACTOR)
+    val dimZ = selected.mesh.bounds.sizeZ * (sz / PERCENT_SCALE_FACTOR)
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        HorizontalEdgeFadeRow(fadeColor = fadeColor) {
+            FilterChip(
+                selected = isNonUniform,
+                onClick = { onToggleNonUniform(!isNonUniform) },
+                label = { Text(if (isNonUniform) "Non-Uniform XYZ" else "Uniform Scale") },
+                modifier = Modifier.heightIn(min = MIN_TOUCH),
+            )
             Text(
-                text = "${scalePct.roundToInt()}%",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Slider(
-                value = scalePct,
-                onValueChange = { onScalePercent(it.roundToInt().toDouble()) },
-                valueRange = MIN_SLIDER_SCALE..MAX_SLIDER_SCALE,
-                modifier = Modifier.weight(1f),
+                text = String.format(Locale.US, "%.1f × %.1f × %.1f mm", dimX, dimY, dimZ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            SCALE_PRESETS.forEach { preset ->
-                FilterChip(
-                    selected = scalePercent.roundToInt() == preset,
-                    onClick = { onScalePercent(preset.toDouble()) },
-                    label = { Text("$preset%") },
-                    modifier = Modifier.heightIn(min = MIN_TOUCH),
-                )
+
+        if (!isNonUniform) {
+            AxisScaleSliderRow(
+                label = "XYZ",
+                percentValue = sx,
+                onValueChange = { onScaleUniform(roundToTenth(it)) },
+                onTapPill = {
+                    onOpenDecimalEdit(
+                        DecimalEditRequest(
+                            title = "Scale Uniform (%)",
+                            unit = "%",
+                            initialValue = sx,
+                            minValue = MIN_SLIDER_SCALE.toDouble(),
+                            maxValue = MAX_SLIDER_SCALE.toDouble(),
+                            onConfirm = onScaleUniform,
+                        ),
+                    )
+                },
+            )
+            HorizontalEdgeFadeRow(fadeColor = fadeColor) {
+                SCALE_PRESETS.forEach { preset ->
+                    FilterChip(
+                        selected = kotlin.math.abs(sx - preset) < 0.05,
+                        onClick = { onScaleUniform(preset.toDouble()) },
+                        label = { Text("$preset%") },
+                        modifier = Modifier.heightIn(min = MIN_TOUCH),
+                    )
+                }
             }
+        } else {
+            AxisScaleSliderRow(
+                label = "X",
+                percentValue = sx,
+                onValueChange = { onScaleAxes(roundToTenth(it), sy, sz) },
+                onTapPill = {
+                    onOpenDecimalEdit(
+                        DecimalEditRequest("Scale X (%)", "%", sx, MIN_SLIDER_SCALE.toDouble(), MAX_SLIDER_SCALE.toDouble()) {
+                            onScaleAxes(it, sy, sz)
+                        },
+                    )
+                },
+            )
+            AxisScaleSliderRow(
+                label = "Y",
+                percentValue = sy,
+                onValueChange = { onScaleAxes(sx, roundToTenth(it), sz) },
+                onTapPill = {
+                    onOpenDecimalEdit(
+                        DecimalEditRequest("Scale Y (%)", "%", sy, MIN_SLIDER_SCALE.toDouble(), MAX_SLIDER_SCALE.toDouble()) {
+                            onScaleAxes(sx, it, sz)
+                        },
+                    )
+                },
+            )
+            AxisScaleSliderRow(
+                label = "Z",
+                percentValue = sz,
+                onValueChange = { onScaleAxes(sx, sy, roundToTenth(it)) },
+                onTapPill = {
+                    onOpenDecimalEdit(
+                        DecimalEditRequest("Scale Z (%)", "%", sz, MIN_SLIDER_SCALE.toDouble(), MAX_SLIDER_SCALE.toDouble()) {
+                            onScaleAxes(sx, sy, it)
+                        },
+                    )
+                },
+            )
         }
+    }
+}
+
+@Composable
+private fun AxisScaleSliderRow(label: String, percentValue: Double, onValueChange: (Double) -> Unit, onTapPill: () -> Unit) {
+    val clamped = percentValue.toFloat().coerceIn(MIN_SLIDER_SCALE, MAX_SLIDER_SCALE)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.width(32.dp),
+        )
+        DecimalReadoutPill(
+            text = String.format(Locale.US, "%.1f%%", percentValue),
+            contentDescription = "Edit $label scale percentage",
+            onClick = onTapPill,
+        )
+        Slider(
+            value = clamped,
+            onValueChange = { onValueChange(it.toDouble()) },
+            valueRange = MIN_SLIDER_SCALE..MAX_SLIDER_SCALE,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 
@@ -332,14 +553,20 @@ private fun MoveToolControls(
     onSelectAxis: (RotationAxis) -> Unit,
     moveStepMm: Double,
     onSetMoveStep: (Double) -> Unit,
-    positionValueMm: Double,
+    selected: PlateObject,
+    fadeColor: Color,
     onNudge: (dx: Double, dy: Double, dz: Double) -> Unit,
+    onOpenDecimalEdit: (DecimalEditRequest) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val positionValueMm =
+        when (selectedAxis) {
+            RotationAxis.X -> selected.transform.translationX
+            RotationAxis.Y -> selected.transform.translationY
+            RotationAxis.Z -> selected.transform.translationZ
+        }
+    val stepLabel = formatStepMm(moveStepMm)
+
+    HorizontalEdgeFadeRow(fadeColor = fadeColor) {
         RotationAxis.entries.forEach { axis ->
             FilterChip(
                 selected = axis == selectedAxis,
@@ -350,9 +577,9 @@ private fun MoveToolControls(
         }
         MOVE_STEPS_MM.forEach { step ->
             FilterChip(
-                selected = step == moveStepMm,
+                selected = kotlin.math.abs(step - moveStepMm) < 1e-4,
                 onClick = { onSetMoveStep(step) },
-                label = { Text("${step.roundToInt()}mm") },
+                label = { Text("${formatStepMm(step)}mm") },
                 modifier = Modifier.heightIn(min = MIN_TOUCH),
             )
         }
@@ -367,12 +594,30 @@ private fun MoveToolControls(
             },
             modifier = Modifier.heightIn(min = MIN_TOUCH),
         ) {
-            Text("−${moveStepMm.roundToInt()}")
+            Text("−$stepLabel")
         }
-        Text(
-            text = "${positionValueMm.roundToInt()}mm",
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = 4.dp),
+        DecimalReadoutPill(
+            text = String.format(Locale.US, "%.1f mm", positionValueMm),
+            contentDescription = "Edit ${selectedAxis.name} position in millimeters",
+            onClick = {
+                onOpenDecimalEdit(
+                    DecimalEditRequest(
+                        title = "Position ${selectedAxis.name} (mm)",
+                        unit = "mm",
+                        initialValue = positionValueMm,
+                        minValue = MIN_MM_VALUE,
+                        maxValue = MAX_MM_VALUE,
+                        onConfirm = { target ->
+                            val delta = target - positionValueMm
+                            onNudge(
+                                if (selectedAxis == RotationAxis.X) delta else 0.0,
+                                if (selectedAxis == RotationAxis.Y) delta else 0.0,
+                                if (selectedAxis == RotationAxis.Z) delta else 0.0,
+                            )
+                        },
+                    ),
+                )
+            },
         )
         FilledTonalButton(
             onClick = {
@@ -384,9 +629,87 @@ private fun MoveToolControls(
             },
             modifier = Modifier.heightIn(min = MIN_TOUCH),
         ) {
-            Text("+${moveStepMm.roundToInt()}")
+            Text("+$stepLabel")
         }
     }
+}
+
+@Composable
+private fun DecimalReadoutPill(text: String, contentDescription: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier =
+        Modifier
+            .heightIn(min = MIN_TOUCH)
+            .semantics { this.contentDescription = contentDescription },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DecimalValueInputDialog(request: DecimalEditRequest, onDismiss: () -> Unit) {
+    var draft by remember(request) { mutableStateOf(String.format(Locale.US, "%.1f", request.initialValue)) }
+    val parsed = draft.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+    val isValid = parsed != null && parsed in request.minValue..request.maxValue
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(request.title) },
+        text = {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                singleLine = true,
+                suffix = { Text(request.unit) },
+                isError = !isValid,
+                supportingText = {
+                    val range =
+                        String.format(
+                            Locale.US,
+                            "Range: %.1f – %.1f %s",
+                            request.minValue,
+                            request.maxValue,
+                            request.unit,
+                        )
+                    Text(if (isValid) range else "Enter a valid number ($range)")
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
+                Text("Cancel")
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (parsed != null) {
+                        request.onConfirm(parsed.coerceIn(request.minValue, request.maxValue))
+                        onDismiss()
+                    }
+                },
+                enabled = isValid,
+                modifier = Modifier.heightIn(min = MIN_TOUCH),
+            ) {
+                Text("Apply")
+            }
+        },
+    )
 }
 
 @Composable
@@ -394,14 +717,11 @@ private fun ObjectFilamentHotendStrip(
     state: FoldSliceUiState,
     assignedSlot: Int,
     assignedHotend: Int,
+    fadeColor: Color,
     onAssignAmsSlot: (Int) -> Unit,
     onAssignHotend: (Int) -> Unit,
 ) {
-    Row(
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    HorizontalEdgeFadeRow(fadeColor = fadeColor) {
         Text(
             text = "Slot:",
             style = MaterialTheme.typography.labelSmall,
@@ -418,7 +738,8 @@ private fun ObjectFilamentHotendStrip(
                         Modifier
                             .size(12.dp)
                             .clip(CircleShape)
-                            .background(parseHexColor(slot.resolvedColorHex())),
+                            .background(parseHexColor(slot.resolvedColorHex()))
+                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
                     )
                 },
                 modifier = Modifier.heightIn(min = MIN_TOUCH),
@@ -451,73 +772,136 @@ private fun ObjectFilamentHotendStrip(
  * Compact floating quick transform bar tailored for the Pixel 11 Pro Fold Cover Screen.
  */
 @Composable
-fun CompactTransformQuickBar(
-    hasSelection: Boolean,
-    isLayFlatPickMode: Boolean,
-    onNudgeX: (Double) -> Unit,
-    onRotateZ90: () -> Unit,
-    onAutoLayFlat: () -> Unit,
-    onToggleLayFlatPickMode: () -> Unit,
-    onCenter: () -> Unit,
-    onAutoArrange: () -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (!hasSelection) return
+fun CompactTransformQuickBar(state: FoldSliceUiState, actions: TransformDockActions, modifier: Modifier = Modifier) {
+    val selected = state.selectedObject
+    if (selected == null && !state.canUndo && !state.canRedo) return
+    val fadeColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    var decimalEdit by remember { mutableStateOf<DecimalEditRequest?>(null) }
+
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = DOCK_ALPHA),
+        color = fadeColor.copy(alpha = DOCK_ALPHA),
         tonalElevation = 4.dp,
     ) {
-        Row(
-            modifier =
-            Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        HorizontalEdgeFadeRow(
+            fadeColor = fadeColor,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
-            AssistChip(
-                onClick = { onNudgeX(10.0) },
-                label = { Text("Move +10") },
-                modifier = Modifier.heightIn(min = MIN_TOUCH),
-            )
-            AssistChip(
-                onClick = onRotateZ90,
-                label = { Text("Rotate 90°") },
-                modifier = Modifier.heightIn(min = MIN_TOUCH),
-            )
-            AssistChip(
-                onClick = onAutoLayFlat,
-                label = { Text("Lay Flat") },
-                modifier = Modifier.heightIn(min = MIN_TOUCH),
-            )
-            FilterChip(
-                selected = isLayFlatPickMode,
-                onClick = onToggleLayFlatPickMode,
-                label = { Text("Pick Face") },
-                modifier = Modifier.heightIn(min = MIN_TOUCH),
-            )
-            AssistChip(
-                onClick = onCenter,
-                label = { Text("Center") },
-                modifier = Modifier.heightIn(min = MIN_TOUCH),
-            )
-            AssistChip(
-                onClick = onAutoArrange,
-                label = { Text("Arrange") },
-                modifier = Modifier.heightIn(min = MIN_TOUCH),
-            )
             IconButton(
-                onClick = onDelete,
-                modifier =
-                Modifier
-                    .size(MIN_TOUCH)
-                    .semantics { contentDescription = "Delete selected object" },
+                onClick = actions.onUndo,
+                enabled = state.canUndo,
+                modifier = Modifier.size(MIN_TOUCH).semantics { contentDescription = "Undo" },
             ) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null)
+            }
+            IconButton(
+                onClick = actions.onRedo,
+                enabled = state.canRedo,
+                modifier = Modifier.size(MIN_TOUCH).semantics { contentDescription = "Redo" },
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = null)
+            }
+            if (selected != null) {
+                FilterChip(
+                    selected = state.isDragMoveMode,
+                    onClick = { actions.onSetDragMoveMode(!state.isDragMoveMode) },
+                    label = { Text("Drag") },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                )
+                DecimalReadoutPill(
+                    text = String.format(Locale.US, "X %.1f", selected.transform.translationX),
+                    contentDescription = "Edit X position in millimeters",
+                    onClick = {
+                        decimalEdit =
+                            DecimalEditRequest(
+                                title = "Position X (mm)",
+                                unit = "mm",
+                                initialValue = selected.transform.translationX,
+                                minValue = MIN_MM_VALUE,
+                                maxValue = MAX_MM_VALUE,
+                                onConfirm = { target -> actions.onNudge(target - selected.transform.translationX, 0.0, 0.0) },
+                            )
+                    },
+                )
+                AssistChip(
+                    onClick = { actions.onRotate90(RotationAxis.X, false) },
+                    label = { Text("Rot X") },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                )
+                AssistChip(
+                    onClick = { actions.onRotate90(RotationAxis.Y, false) },
+                    label = { Text("Rot Y") },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                )
+                AssistChip(
+                    onClick = { actions.onRotate90(RotationAxis.Z, false) },
+                    label = { Text("Rot Z") },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                )
+                AssistChip(
+                    onClick = {
+                        decimalEdit =
+                            DecimalEditRequest(
+                                title = "Scale Uniform (%)",
+                                unit = "%",
+                                initialValue = selected.transform.scaleXPercent,
+                                minValue = MIN_SLIDER_SCALE.toDouble(),
+                                maxValue = MAX_SLIDER_SCALE.toDouble(),
+                                onConfirm = actions.onScalePercent,
+                            )
+                    },
+                    label = { Text(String.format(Locale.US, "%.1f%%", selected.transform.scaleXPercent)) },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                )
+                AssistChip(
+                    onClick = actions.onAutoLayFlat,
+                    label = { Text("Lay Flat") },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                )
+                FilterChip(
+                    selected = state.isLayFlatPickMode,
+                    onClick = actions.onToggleLayFlatPickMode,
+                    label = { Text("Pick Face") },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                )
+                AssistChip(
+                    onClick = actions.onCenter,
+                    label = { Text("Center") },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                )
+                AssistChip(
+                    onClick = actions.onAutoArrange,
+                    label = { Text("Arrange") },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                )
+                IconButton(
+                    onClick = actions.onDelete,
+                    modifier =
+                    Modifier
+                        .size(MIN_TOUCH)
+                        .semantics { contentDescription = "Delete selected object" },
+                ) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }
+
+    decimalEdit?.let { request ->
+        DecimalValueInputDialog(
+            request = request,
+            onDismiss = { decimalEdit = null },
+        )
+    }
 }
+
+private const val STEP_EPSILON = 1e-4
+
+private fun formatStepMm(stepMm: Double): String = if (kotlin.math.abs(stepMm - stepMm.roundToInt()) < STEP_EPSILON) {
+    stepMm.roundToInt().toString()
+} else {
+    String.format(Locale.US, "%.1f", stepMm)
+}
+
+private fun roundToTenth(value: Double): Double = (value * TENTHS_FACTOR).roundToInt() / TENTHS_FACTOR

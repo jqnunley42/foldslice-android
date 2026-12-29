@@ -4,4 +4,7 @@
     <string name="widget_name">FoldSlice Status</string>
     <string name="widget_description">Shows recent sliced plates and on-demand Bambu Lab LAN printer status.</string>
     <string name="viewport_content_description">Interactive 3D Build Plate Viewport</string>
+    <string name="share_build_in_foldslice">Build in FoldSlice</string>
+    <string name="cad_studio_title">CAD Script Studio</string>
+    <string name="calibration_dialog_title">Calibration Generator</string>
 </resources>

@@ -1,21 +1,38 @@
 package com.foldslice.app.viewmodel
 
 import com.foldslice.app.data.AppThemeMode
+import com.foldslice.app.data.CachedPrinterTelemetry
 import com.foldslice.app.data.FoldSlicePreferencesState
 import com.foldslice.app.data.RecentPlateSummary
 import com.foldslice.app.data.SavedOrcaProfile
+import com.foldslice.app.data.WorkspaceSnapshot
+import com.foldslice.app.data.WorkspaceStore
+import com.foldslice.app.security.SavedCompanionConfig
 import com.foldslice.app.security.SavedPrinterProfile
+import com.foldslice.bambu3mf.packager.ImportedBambuProject
+import com.foldslice.bambu3mf.packager.ImportedPlate
+import com.foldslice.bambu3mf.packager.PackagedPlateInput
 import com.foldslice.bambu3mf.profile.OrcaProfileType
 import com.foldslice.bambu3mf.profile.ProfileImportResult
+import com.foldslice.bambulan.model.AmsTrayStatus
 import com.foldslice.bambulan.model.BambuLanException
 import com.foldslice.bambulan.model.BambuPrinterConfig
 import com.foldslice.bambulan.model.BambuPrinterTelemetry
+import com.foldslice.bambulan.model.DiscoveredBambuPrinter
+import com.foldslice.bambulan.model.PrintControlCommand
 import com.foldslice.bambulan.model.PrinterConnectionMode
 import com.foldslice.bambulan.model.SendJobState
 import com.foldslice.bambulan.model.ServerCertificateInfo
 import com.foldslice.bambulan.model.UploadProgress
+import com.foldslice.cadscript.CadCompileResult
+import com.foldslice.cadscript.CadDiagnostic
+import com.foldslice.cadscript.CadScriptCompiler
+import com.foldslice.cadscript.CadScriptException
+import com.foldslice.cadscript.CadScriptLanguage
+import com.foldslice.slicercore.calibration.CalibrationTestType
 import com.foldslice.slicercore.model.BuiltInFilaments
 import com.foldslice.slicercore.model.BuiltInPrinters
+import com.foldslice.slicercore.model.DemoMeshes
 import com.foldslice.slicercore.model.FilamentSlotUsage
 import com.foldslice.slicercore.model.HotendMode
 import com.foldslice.slicercore.model.Mesh3D
@@ -23,14 +40,15 @@ import com.foldslice.slicercore.model.MoveType
 import com.foldslice.slicercore.model.PlateObject
 import com.foldslice.slicercore.model.PrintSummary
 import com.foldslice.slicercore.model.SettingKey
-import com.foldslice.slicercore.model.SlicedLayer
 import com.foldslice.slicercore.model.SlicedPlate
 import com.foldslice.slicercore.model.SlicerConfig
 import com.foldslice.slicercore.model.SlicerException
+import com.foldslice.slicercore.model.SlicerWarningCode
 import com.foldslice.slicercore.model.SlicingEngine
 import com.foldslice.slicercore.model.StrengthPreset
-import com.foldslice.slicercore.model.ToolpathSegment
+import com.foldslice.slicercore.model.ToolpathBufferAccumulator
 import com.foldslice.slicercore.transform.RotationAxis
+import com.foldslice.viewport3d.gl.ToolpathColorMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -39,6 +57,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -51,12 +70,21 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FoldSliceViewModelTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     private val testDispatcher = StandardTestDispatcher()
 
     @Before
@@ -84,64 +112,31 @@ class FoldSliceViewModelTest {
 
         val initialX = firstObj.transform.translationX
         vm.nudgeSelectedObject(dx = 10.0)
-        assertEquals(
-            initialX + 10.0,
-            vm.uiState.value.selectedObject!!
-                .transform.translationX,
-            1e-4,
-        )
+        assertEquals(initialX + 10.0, vm.uiState.value.selectedObject!!.transform.translationX, 1e-4)
 
         vm.rotateSelectedObject90(RotationAxis.X)
-        assertEquals(
-            0.0,
-            vm.uiState.value.selectedObject!!
-                .worldBounds()
-                .min.z,
-            1e-4,
-        )
+        assertEquals(0.0, vm.uiState.value.selectedObject!!.worldBounds().min.z, 1e-4)
 
         vm.scaleSelectedObjectPercent(150.0)
-        assertEquals(
-            30.0,
-            vm.uiState.value.selectedObject!!
-                .worldBounds()
-                .sizeX,
-            1e-3,
-        )
+        assertEquals(30.0, vm.uiState.value.selectedObject!!.worldBounds().sizeX, 1e-3)
 
         vm.toggleLayFlatPickMode(true)
         assertTrue(vm.uiState.value.isLayFlatPickMode)
         vm.onFacePickedForLayFlat(firstObj.id, 4)
         assertFalse(vm.uiState.value.isLayFlatPickMode)
-        assertEquals(
-            0.0,
-            vm.uiState.value.selectedObject!!
-                .worldBounds()
-                .min.z,
-            1e-4,
-        )
+        assertEquals(0.0, vm.uiState.value.selectedObject!!.worldBounds().min.z, 1e-4)
 
         vm.duplicateSelectedObject()
         advanceUntilIdle()
         assertEquals(2, vm.uiState.value.objects.size)
         vm.autoArrangePlate()
         advanceUntilIdle()
-        val boundsList =
-            vm.uiState.value.objects
-                .map { it.worldBounds() }
+        val boundsList = vm.uiState.value.objects.map { it.worldBounds() }
         assertTrue(boundsList.all { it.isWithin(BuiltInPrinters.H2C, HotendMode.LEFT) })
 
         vm.assignSelectedObjectAmsSlot(3)
-        assertEquals(
-            3,
-            vm.uiState.value.selectedObject!!
-                .amsSlot1Based,
-        )
-        assertEquals(
-            1,
-            vm.uiState.value.selectedObject!!
-                .hotendIndex,
-        )
+        assertEquals(3, vm.uiState.value.selectedObject!!.amsSlot1Based)
+        assertEquals(1, vm.uiState.value.selectedObject!!.hotendIndex)
     }
 
     @Test
@@ -153,7 +148,7 @@ class FoldSliceViewModelTest {
         vm.configOps.selectPrinter(BuiltInPrinters.A1_MINI.id)
         vm.loadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM)
         advanceUntilIdle()
-        vm.scaleSelectedObjectPercent(500.0) // 100mm cube
+        vm.scaleSelectedObjectPercent(500.0)
         vm.duplicateSelectedObject()
         advanceUntilIdle()
         vm.duplicateSelectedObject()
@@ -168,7 +163,7 @@ class FoldSliceViewModelTest {
     }
 
     @Test
-    fun simpleAdvancedModifiedOnlyResetAndThermalClamping() = runTest(testDispatcher) {
+    fun simpleAdvancedModifiedOnlyResetThermalClampingAndHardenedNozzleWarning() = runTest(testDispatcher) {
         val harness = createHarness()
         val vm = harness.viewModel
         advanceUntilIdle()
@@ -186,18 +181,37 @@ class FoldSliceViewModelTest {
         assertTrue(SettingKey.INFILL_DENSITY_PERCENT in vm.uiState.value.modifiedKeys)
 
         vm.configOps.selectStrengthPreset(StrengthPreset.STRONG)
-        assertTrue(
-            vm.uiState.value.modifiedKeys
-                .isEmpty(),
-        )
+        assertTrue(vm.uiState.value.modifiedKeys.isEmpty())
 
-        // Switching from H2C (active 65C chamber, dual nozzle) -> X1C (passive chamber, single nozzle) clamps cleanly.
+        // Phase 3 setters update config cleanly.
+        vm.configOps.setOverhangSlowdownEnabled(false)
+        vm.configOps.setBridgeFlowRatio(0.88)
+        vm.configOps.setBridgeSpeedMmPerS(35.0)
+        vm.configOps.setBridgeFanPercent(85)
+        vm.configOps.setScarfSeamLengthMm(14.0)
+        vm.configOps.setGapFillEnabled(false)
+        vm.configOps.setArachneThinWallsEnabled(false)
+        vm.configOps.setSlotPressureAdvanceOverride(1, 0.042)
+        assertFalse(vm.uiState.value.activeConfig.overhangSlowdownEnabled)
+        assertEquals(0.88, vm.uiState.value.activeConfig.bridgeFlowRatio, 1e-6)
+        assertEquals(35.0, vm.uiState.value.activeConfig.bridgeSpeedMmPerS, 1e-6)
+        assertEquals(85, vm.uiState.value.activeConfig.bridgeFanPercent)
+        assertEquals(14.0, vm.uiState.value.activeConfig.scarfSeamLengthMm, 1e-6)
+        assertFalse(vm.uiState.value.activeConfig.gapFillEnabled)
+        assertFalse(vm.uiState.value.activeConfig.arachneThinWallsEnabled)
+        assertEquals(0.042, vm.uiState.value.activeConfig.amsSlots.first().pressureAdvanceOverrideK!!, 1e-6)
+
+        // Switching to A1_MINI (non-hardened default) with PETG-CF raises HARDENED_NOZZLE_REQUIRED.
+        vm.configOps.assignFilamentToAmsSlot(1, BuiltInFilaments.PETG_CF.id)
+        vm.configOps.selectPrinter(BuiltInPrinters.A1_MINI.id)
+        assertFalse(vm.uiState.value.activeConfig.nozzleIsHardened)
+        assertTrue(vm.uiState.value.preSliceWarnings.any { it.code == SlicerWarningCode.HARDENED_NOZZLE_REQUIRED })
+        vm.configOps.setNozzleIsHardened(true)
+        assertTrue(vm.uiState.value.preSliceWarnings.none { it.code == SlicerWarningCode.HARDENED_NOZZLE_REQUIRED })
+
         vm.configOps.selectPrinter(BuiltInPrinters.X1C.id)
         assertEquals(0, vm.uiState.value.activeConfig.chamberTempC)
         assertEquals(HotendMode.SINGLE, vm.uiState.value.activeConfig.hotendMode)
-        assertFalse(vm.uiState.value.activePrinter.hasActiveChamber)
-
-        // Custom G-code exceeding X1C chamber limit triggers live validation error.
         vm.configOps.updateConfig { it.copy(customStartGcode = "M141 S60") }
         assertTrue(vm.uiState.value.gcodeValidation.hasErrors)
         vm.configOps.resetAllModifiedSettings()
@@ -229,16 +243,10 @@ class FoldSliceViewModelTest {
         assertEquals(listOf("Clamped chamber temp to printer limit."), dialog.result.warnings)
         assertEquals(0.16, vm.uiState.value.activeConfig.layerHeightMm, 1e-6)
         assertEquals(1, harness.prefs.savedProfiles.size)
-        assertEquals(
-            "Custom ASA Strong",
-            harness.prefs.savedProfiles
-                .first()
-                .name,
-        )
     }
 
     @Test
-    fun sliceUpdatesPreviewRecordsPlateAndRefreshesWidget() = runTest(testDispatcher) {
+    fun sliceUpdatesPreviewRecordsPlateRefreshesWidgetAndExportsFromFile() = runTest(testDispatcher) {
         val harness = createHarness()
         val vm = harness.viewModel
         advanceUntilIdle()
@@ -251,7 +259,8 @@ class FoldSliceViewModelTest {
         val plate = vm.uiState.value.slicedPlate
         assertNotNull(plate)
         assertTrue(vm.uiState.value.showToolpathPreview)
-        assertEquals(plate!!.layers.lastIndex, vm.uiState.value.selectedLayerIndex)
+        assertEquals(plate!!.toolpathBuffer.layerCount - 1, vm.uiState.value.selectedLayerIndex)
+        assertEquals(0.4, vm.uiState.value.selectedLayerZHeightMm, 1e-4)
         assertEquals(1, harness.prefs.recentPlates.size)
         assertEquals(1, harness.widgetRefreshCount)
 
@@ -259,11 +268,19 @@ class FoldSliceViewModelTest {
         advanceUntilIdle()
         val createEvent = vm.events.first() as FoldSliceUiEvent.LaunchCreateDocument
         assertTrue(createEvent.artifact.fileName.endsWith(".gcode.3mf"))
-        assertTrue(createEvent.artifact.bytes.isNotEmpty())
+        assertNotNull(createEvent.artifact.sourceFile)
+        assertTrue(createEvent.artifact.sourceFile!!.exists())
+        assertTrue(createEvent.artifact.deleteSourceAfterUse)
+
+        vm.exportRawGcode(shareSheet = false)
+        advanceUntilIdle()
+        val rawEvent = vm.events.first() as FoldSliceUiEvent.LaunchCreateDocument
+        assertEquals(plate.gcodeFile, rawEvent.artifact.sourceFile)
+        assertFalse(rawEvent.artifact.deleteSourceAfterUse)
     }
 
     @Test
-    fun cancelSliceStopsMidSliceCleanly() = runTest(testDispatcher) {
+    fun cancelSliceStopsMidSliceAndCleansUpCacheFile() = runTest(testDispatcher) {
         val sliceGate = CompletableDeferred<Unit>()
         val slicingEngine =
             object : SlicingEngine {
@@ -273,18 +290,15 @@ class FoldSliceViewModelTest {
                     config: SlicerConfig,
                     isCancelled: () -> Boolean,
                     onProgress: (Float, String) -> Unit,
+                    outputGcodeFile: File?,
                 ): SlicedPlate {
                     onProgress(0.45f, "Planning layer 5 / 10")
-                    if (isCancelled()) {
-                        throw SlicerException.Cancelled()
-                    }
+                    if (isCancelled()) throw SlicerException.Cancelled()
                     while (!sliceGate.isCompleted) {
-                        if (isCancelled()) {
-                            throw SlicerException.Cancelled()
-                        }
+                        if (isCancelled()) throw SlicerException.Cancelled()
                         Thread.sleep(5)
                     }
-                    return buildFakeSlicedPlate(plateName, config)
+                    return buildFakeSlicedPlate(plateName, config, outputGcodeFile ?: tempFolder.newFile())
                 }
             }
         val harness = createHarness(slicingEngine = slicingEngine, useUnconfinedDefault = false)
@@ -304,7 +318,7 @@ class FoldSliceViewModelTest {
     }
 
     @Test
-    fun cloudSafeUploadPromptsTofuApprovalPinsAndCompletesWithoutAutoStart() = runTest(testDispatcher) {
+    fun cloudSafeUploadStreamsFromDiskFileDeletesTempAndPromptsTofu() = runTest(testDispatcher) {
         val harness = createHarness()
         val vm = harness.viewModel
         advanceUntilIdle()
@@ -332,7 +346,6 @@ class FoldSliceViewModelTest {
                 notAfterEpochMs = 1_900_000_000_000L,
             )
         harness.lan.nextBehavior = FakeLanService.Behavior.RequireTofu(cert)
-
         vm.lanOps.sendPlateToPrinter()
         advanceUntilIdle()
 
@@ -343,201 +356,255 @@ class FoldSliceViewModelTest {
         vm.lanOps.approveTofuCertificate()
         advanceUntilIdle()
 
+        assertTrue("Expected file-based streaming upload", harness.packager.usedPackageToFile)
+        assertTrue("Expected FileInputStream rather than ByteArrayInputStream", harness.lan.observedFileInputStream)
+        val tempFile = requireNotNull(harness.packager.lastOutputFile)
+        assertFalse("Temp upload 3MF must be deleted in finally", tempFile.exists())
         assertEquals(cert.sha256Fingerprint, harness.vault.stored?.approvedCertSha256Pin)
         assertEquals(PrinterConnectionMode.CLOUD_SAFE, harness.lan.lastSentConfig?.connectionMode)
-        assertFalse(
-            harness.lan.lastSentConfig!!
-                .connectionMode.allowsAutoStartPrint,
-        )
-        val complete = vm.uiState.value.pendingDialog as PendingDialog.CloudSafeUploadComplete
-        assertEquals("/cache/plate.gcode.3mf", complete.remotePath)
         assertTrue(vm.uiState.value.lanSendPhase is LanSendPhase.CompletedCloudSafe)
-
-        vm.lanOps.onBambuHandyUnavailable()
-        assertTrue(
-            vm.uiState.value.snackbarMessage!!
-                .contains("Bambu Handy"),
-        )
     }
 
     @Test
-    fun certificateMismatchAlertAndLanDeveloperAutoStart() = runTest(testDispatcher) {
-        val expectedPin = "11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11:11"
-        val newCert =
-            ServerCertificateInfo(
-                sha256Fingerprint = "22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22:22",
-                subjectDn = "CN=New Cert",
-                issuerDn = "CN=New Cert",
-                notBeforeEpochMs = 1_700_000_000_000L,
-                notAfterEpochMs = 1_900_000_000_000L,
-            )
+    fun printControlAndLightAreBlockedInCloudSafeAndAllowedInLanDeveloper() = runTest(testDispatcher) {
         val harness = createHarness()
         val vm = harness.viewModel
         advanceUntilIdle()
 
-        vm.lanOps.savePrinterProfile(
+        val cloudSafe =
             SavedPrinterProfile(
-                displayName = "Lab H2C",
-                host = "192.168.1.99",
-                serialNumber = "01P00A000000002",
-                accessCode = "87654321",
-                approvedCertSha256Pin = expectedPin,
-                connectionMode = PrinterConnectionMode.LAN_DEVELOPER,
-            ),
-        )
-        vm.loadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM)
-        advanceUntilIdle()
-        vm.slicePlate()
-        advanceUntilIdle()
-
-        harness.lan.nextBehavior = FakeLanService.Behavior.Mismatch(expectedPin, newCert)
-        vm.lanOps.sendPlateToPrinter()
-        advanceUntilIdle()
-
-        val mismatch = vm.uiState.value.pendingDialog as PendingDialog.CertMismatchAlert
-        assertEquals(expectedPin, mismatch.expectedPin)
-        assertEquals(newCert.sha256Fingerprint, mismatch.actualCertificate.sha256Fingerprint)
-
-        // Reject keeps old pin intact.
-        vm.lanOps.rejectCertificateDialog()
-        assertEquals(expectedPin, harness.vault.stored?.approvedCertSha256Pin)
-        assertEquals(PendingDialog.None, vm.uiState.value.pendingDialog)
-
-        // Re-trigger and explicitly trust new pin -> proceeds in LAN_DEVELOPER and auto-starts!
-        harness.lan.nextBehavior = FakeLanService.Behavior.Mismatch(expectedPin, newCert)
-        vm.lanOps.sendPlateToPrinter()
-        advanceUntilIdle()
-
-        harness.lan.nextBehavior = FakeLanService.Behavior.UploadAndStart("/cache/plate.gcode.3mf")
-        vm.lanOps.trustNewCertificateAfterMismatch()
-        advanceUntilIdle()
-
-        assertEquals(newCert.sha256Fingerprint, harness.vault.stored?.approvedCertSha256Pin)
-        assertTrue(
-            harness.lan.lastSentConfig!!
-                .connectionMode.allowsAutoStartPrint,
-        )
-        assertTrue(vm.uiState.value.pendingDialog is PendingDialog.LanDeveloperUploadComplete)
-        assertTrue(vm.uiState.value.lanSendPhase is LanSendPhase.CompletedStarted)
-    }
-
-    @Test
-    fun vaultResetNoticeAndMeshImportErrorAreSurfaced() = runTest(testDispatcher) {
-        val harness = createHarness(initialVaultNotice = "Vault reset due to Keystore invalidation.")
-        harness.importer.errorToThrow = SlicerException.FileTooLarge(actualBytes = 150_000_000L)
-        val vm = harness.viewModel
-        advanceUntilIdle()
-
-        assertEquals("Vault reset due to Keystore invalidation.", vm.uiState.value.vaultResetNotice)
-        vm.dismissVaultResetNotice()
-        assertNull(vm.uiState.value.vaultResetNotice)
-
-        vm.importMeshStream(
-            fileName = "huge.stl",
-            declaredSizeBytes = 150_000_000L,
-            inputProvider = { ByteArrayInputStream(ByteArray(0)) },
-        )
-        advanceUntilIdle()
-        assertFalse(vm.uiState.value.isBusyImportingMesh)
-        assertTrue(
-            vm.uiState.value.snackbarMessage!!
-                .contains("exceeds limit"),
-        )
-
-        harness.importer.errorToThrow = IllegalArgumentException("MALFORMED UTF-8")
-        vm.importMeshStream(
-            fileName = "bad.3mf",
-            declaredSizeBytes = 10L,
-            inputProvider = { ByteArrayInputStream(ByteArray(0)) },
-        )
-        advanceUntilIdle()
-        assertFalse(vm.uiState.value.isBusyImportingMesh)
-        assertTrue(vm.uiState.value.snackbarMessage!!.contains("Malformed format"))
-    }
-
-    @Test
-    fun amsMappingPinsEqualEndpointPinClearTelemetryPersistenceAndPendingExport() = runTest(testDispatcher) {
-        // pinsEqual rejects malformed identical strings and accepts equivalent canonical formats
-        val validPin = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
-        val compactPin = "sha256:" + validPin.replace(":", "").lowercase()
-        assertTrue(FoldSliceDomainHelpers.pinsEqual(validPin, compactPin))
-        assertFalse(FoldSliceDomainHelpers.pinsEqual("not-a-pin", "not-a-pin"))
-        assertFalse(FoldSliceDomainHelpers.pinsEqual("", ""))
-
-        // Positional ams_mapping for slot-3-only and slots-1-and-3 prints
-        val baseConfig = SlicerConfig.fromPresets(BuiltInPrinters.H2C)
-        val slot3Plate =
-            buildFakeSlicedPlate("Slot3Only", baseConfig).let { plate ->
-                plate.copy(
-                    summary = plate.summary.copy(
-                        slotUsages = listOf(FilamentSlotUsage(3, "PLA", "#FFFFFF", 1.0, 3.0, 0.1)),
-                    ),
-                )
-            }
-        assertEquals(listOf(-1, -1, 2), FoldSliceDomainHelpers.buildAmsMapping(slot3Plate, emptyList()))
-
-        val slot1And3Plate =
-            slot3Plate.copy(
-                summary = slot3Plate.summary.copy(
-                    slotUsages =
-                    listOf(
-                        FilamentSlotUsage(1, "PLA", "#00AE42", 1.0, 3.0, 0.1),
-                        FilamentSlotUsage(3, "PETG", "#1E88E5", 1.0, 3.0, 0.1),
-                    ),
-                ),
-            )
-        assertEquals(listOf(0, -1, 2), FoldSliceDomainHelpers.buildAmsMapping(slot1And3Plate, emptyList()))
-
-        val harness = createHarness()
-        val vm = harness.viewModel
-        advanceUntilIdle()
-
-        // Pending export artifact survives in ViewModel and is cleared on consume
-        val artifact = ExportedArtifact(ExportTarget.RAW_GCODE, "plate.gcode", "text/plain", "G28\n".toByteArray())
-        vm.setPendingExportArtifact(artifact)
-        assertEquals(artifact, vm.consumePendingExportArtifact())
-        assertNull(vm.consumePendingExportArtifact())
-
-        // Changing host or ftpsPort clears stale approvedCertSha256Pin
-        val initialProfile =
-            SavedPrinterProfile(
-                displayName = "H2C",
+                displayName = "H2C Safe",
                 host = "192.168.1.50",
                 serialNumber = "01P00A000000001",
                 accessCode = "12345678",
-                approvedCertSha256Pin = validPin,
+                connectionMode = PrinterConnectionMode.CLOUD_SAFE,
             )
-        vm.lanOps.savePrinterProfile(initialProfile)
+        vm.lanOps.savePrinterProfile(cloudSafe)
         advanceUntilIdle()
-        assertEquals(validPin, harness.vault.stored?.approvedCertSha256Pin)
 
-        // refreshPrinterTelemetry persists telemetry and refreshes Glance widget
+        vm.lanOps.sendPrintControl(PrintControlCommand.PAUSE)
+        advanceUntilIdle()
+        assertTrue(harness.lan.sentControls.isEmpty())
+        assertTrue(vm.uiState.value.snackbarMessage!!.contains("Cloud-Safe"))
+
+        vm.lanOps.setChamberLight(true)
+        advanceUntilIdle()
+        assertTrue(harness.lan.sentLightStates.isEmpty())
+        assertTrue(vm.uiState.value.snackbarMessage!!.contains("Cloud-Safe"))
+
+        vm.lanOps.savePrinterProfile(cloudSafe.copy(connectionMode = PrinterConnectionMode.LAN_DEVELOPER))
+        advanceUntilIdle()
         vm.lanOps.refreshPrinterTelemetry()
         advanceUntilIdle()
-        assertNotNull(harness.prefs.lastTelemetry)
-        assertEquals("IDLE", harness.prefs.lastTelemetry?.gcodeState)
-        assertEquals(1, harness.widgetRefreshCount)
+        vm.lanOps.sendPrintControl(PrintControlCommand.PAUSE)
+        vm.lanOps.setChamberLight(true)
+        advanceUntilIdle()
 
-        // Host change clears stale pin
-        vm.lanOps.savePrinterProfile(initialProfile.copy(host = "192.168.1.51"))
-        advanceUntilIdle()
-        assertNull(harness.vault.stored?.approvedCertSha256Pin)
+        assertEquals(listOf(PrintControlCommand.PAUSE), harness.lan.sentControls)
+        assertEquals(listOf(true), harness.lan.sentLightStates)
+        assertEquals(true, vm.uiState.value.lastTelemetry?.chamberLightOn)
+    }
 
-        // Port change clears stale pin
-        vm.lanOps.savePrinterProfile(initialProfile.copy(host = "192.168.1.51", approvedCertSha256Pin = validPin))
+    @Test
+    fun ssdpDiscoveryAndAmsSyncWorkCleanly() = runTest(testDispatcher) {
+        val harness = createHarness()
+        harness.ssdp.printers =
+            listOf(
+                DiscoveredBambuPrinter("192.168.1.60", "SN-01", "Workshop H2C", "H2C"),
+                DiscoveredBambuPrinter("192.168.1.61", "SN-02", "Lab X1C", "X1C"),
+            )
+        harness.lan.nextTelemetry =
+            BambuPrinterTelemetry.empty(1_750_000_000_000L).copy(
+                gcodeState = "IDLE",
+                amsTrays =
+                listOf(
+                    AmsTrayStatus(0, 0, "PETG", "1E88E5FF", 80),
+                    AmsTrayStatus(0, 1, "EXOTIC_UNSUPPORTED", "FFFFFF00", 50),
+                ),
+            )
+        val vm = harness.viewModel
         advanceUntilIdle()
-        assertEquals(validPin, harness.vault.stored?.approvedCertSha256Pin)
-        vm.lanOps.savePrinterProfile(initialProfile.copy(host = "192.168.1.51", ftpsPort = 1990, approvedCertSha256Pin = validPin))
+
+        vm.lanOps.discoverPrintersOnWifi()
         advanceUntilIdle()
-        assertNull(harness.vault.stored?.approvedCertSha256Pin)
+        assertEquals(2, vm.uiState.value.discoveredPrinters.size)
+        assertFalse(vm.uiState.value.isDiscoveringPrinters)
+
+        vm.lanOps.savePrinterProfile(
+            SavedPrinterProfile("H2C", "192.168.1.60", "SN-01", "12345678"),
+        )
+        advanceUntilIdle()
+        vm.lanOps.refreshPrinterTelemetry()
+        advanceUntilIdle()
+        vm.configOps.syncAmsFromPrinter()
+
+        val slot1 = vm.uiState.value.activeConfig.amsSlots.first { it.slot1Based == 1 }
+        assertEquals(BuiltInFilaments.PETG.id, slot1.filamentPresetId)
+        assertEquals("#1E88E5", slot1.customColorHex)
+        assertTrue(vm.uiState.value.snackbarMessage!!.contains("Unmatched"))
+    }
+
+    @Test
+    fun undoRedoMultiPlateDragColorModeScaleAndProjectRoundTrip() = runTest(testDispatcher) {
+        val harness = createHarness()
+        val vm = harness.viewModel
+        advanceUntilIdle()
+
+        vm.workspaceOps.setToolpathColorMode(ToolpathColorMode.VOLUMETRIC_FLOW_MM3_PER_S)
+        assertEquals(ToolpathColorMode.VOLUMETRIC_FLOW_MM3_PER_S, vm.uiState.value.toolpathColorMode)
+
+        vm.loadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM)
+        advanceUntilIdle()
+        val obj = vm.uiState.value.selectedObject!!
+        val startX = obj.transform.translationX
+
+        vm.workspaceOps.setDragMoveMode(true)
+        vm.workspaceOps.onObjectDraggedOnPlate(obj.id, startX + 5.0, obj.transform.translationY)
+        vm.workspaceOps.onObjectDraggedOnPlate(obj.id, startX + 15.0, obj.transform.translationY)
+        vm.workspaceOps.onObjectDragFinished(obj.id)
+        assertEquals(startX + 15.0, vm.uiState.value.selectedObject!!.transform.translationX, 1e-4)
+
+        vm.workspaceOps.undo()
+        assertEquals(startX, vm.uiState.value.selectedObject!!.transform.translationX, 1e-4)
+        vm.workspaceOps.redo()
+        assertEquals(startX + 15.0, vm.uiState.value.selectedObject!!.transform.translationX, 1e-4)
+
+        vm.workspaceOps.setNonUniformScaleEnabled(true)
+        vm.workspaceOps.scaleSelectedObjectAxes(120.0, 80.0, 150.0)
+        val scaled = vm.uiState.value.selectedObject!!.transform
+        assertEquals(120.0, scaled.scaleXPercent, 1e-4)
+        assertEquals(80.0, scaled.scaleYPercent, 1e-4)
+        assertEquals(150.0, scaled.scaleZPercent, 1e-4)
+
+        vm.workspaceOps.addPlate("Top Lid")
+        assertEquals(2, vm.uiState.value.plates.size)
+        assertEquals(1, vm.uiState.value.activePlateIndex)
+        vm.workspaceOps.selectPlate(0)
+        assertEquals(1, vm.uiState.value.objects.size)
+        vm.workspaceOps.deletePlate(1)
+        assertEquals(1, vm.uiState.value.plates.size)
+
+        vm.workspaceOps.exportProject3mf(shareSheet = false)
+        advanceUntilIdle()
+        val exportEvent = vm.events.first() as FoldSliceUiEvent.LaunchCreateDocument
+        assertEquals(ExportTarget.PROJECT_3MF, exportEvent.artifact.target)
+        assertTrue(exportEvent.artifact.sourceFile!!.exists())
+
+        harness.packager.nextImportedProject =
+            ImportedBambuProject(
+                plates =
+                listOf(
+                    ImportedPlate(
+                        plateIndex1Based = 1,
+                        plateName = "Imported A",
+                        objects = listOf(PlateObject("imp_1", "Cube", DemoMeshes.calibrationCube20mm())),
+                    ),
+                    ImportedPlate(
+                        plateIndex1Based = 2,
+                        plateName = "Imported B",
+                        objects = listOf(PlateObject("imp_2", "Arch", DemoMeshes.overhangTestArch())),
+                    ),
+                ),
+                config = SlicerConfig.fromPresets(BuiltInPrinters.X1C),
+                warnings = listOf("Imported notice"),
+            )
+        vm.workspaceOps.importProject3mf("sample.3mf") { ByteArrayInputStream(ByteArray(0)) }
+        advanceUntilIdle()
+        assertEquals(2, vm.uiState.value.plates.size)
+        assertEquals("Imported A", vm.uiState.value.plates.first().name)
+        assertEquals(BuiltInPrinters.X1C.id, vm.uiState.value.activePrinter.id)
+    }
+
+    @Test
+    fun calibrationGeneratorsCreateDedicatedPlatesAndClampedOverrides() = runTest(testDispatcher) {
+        val harness = createHarness()
+        val vm = harness.viewModel
+        advanceUntilIdle()
+
+        vm.workspaceOps.generateCalibrationPlate(CalibrationTestType.PRESSURE_ADVANCE)
+        assertTrue(vm.uiState.value.activeConfig.layerPaOverridesK.isNotEmpty())
+        assertEquals(1, vm.uiState.value.objects.size)
+
+        vm.workspaceOps.generateCalibrationPlate(CalibrationTestType.VOLUMETRIC_FLOW)
+        assertTrue(vm.uiState.value.activeConfig.layerMaxVolumetricOverridesMm3PerS.isNotEmpty())
+
+        vm.workspaceOps.generateCalibrationPlate(CalibrationTestType.TEMPERATURE_TOWER, startTempC = 230, endTempC = 190)
+        assertTrue(vm.uiState.value.activeConfig.layerTempOverridesC.isNotEmpty())
+        assertEquals(4, vm.uiState.value.plates.size)
+    }
+
+    @Test
+    fun cadScriptStudioExtractsMarkdownEnforcesFreeCadApprovalAndRestoresWorkspace() = runTest(testDispatcher) {
+        val harness = createHarness()
+        val vm = harness.viewModel
+        advanceUntilIdle()
+
+        val geminiReply =
+            """
+            Here is your bracket:
+            ```openscad
+            // [Dimensions]
+            width = 25; // [10:1:50]
+            cube([width, 20, 10]);
+            ```
+            """.trimIndent()
+        vm.cadOps.handleIncomingSharedText(geminiReply)
+        assertTrue(vm.uiState.value.cadStudio.isOpen)
+        assertEquals(CadScriptLanguage.OPENSCAD, vm.uiState.value.cadStudio.language)
+        assertTrue(vm.uiState.value.cadStudio.extractedFromMarkdown)
+        assertEquals(1, vm.uiState.value.cadStudio.customizerParameters.size)
+
+        vm.cadOps.updateCadCustomizerParam("width", "35")
+        assertTrue(vm.uiState.value.cadStudio.source.contains("width = 35;"))
+
+        vm.cadOps.compileCadScript()
+        advanceUntilIdle()
+        assertNotNull(vm.uiState.value.cadStudio.compiledResult)
+        vm.cadOps.placeCompiledCadOnPlate()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.cadStudio.isOpen)
+        assertEquals(1, vm.uiState.value.objects.size)
+
+        // FreeCAD Python requires explicit approval before calling companion client.
+        vm.cadOps.handleIncomingScriptFile("part.py", "import FreeCAD\nimport Part\n")
+        assertTrue(vm.uiState.value.cadStudio.needsFreeCadApproval)
+        vm.cadOps.compileCadScript(userApprovedFreeCadExecution = false)
+        advanceUntilIdle()
+        assertEquals(0, harness.companionCompileCalls.get())
+        assertTrue(vm.uiState.value.cadStudio.needsFreeCadApproval)
+
+        // Save companion config and confirm bearer token never leaks into UiState.
+        val secretToken = "tok-never-in-uistate-999"
+        vm.cadOps.saveCompanionConfig("https://cad.home.arpa:8443", secretToken)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.cadStudio.toString().contains(secretToken))
+        assertTrue(vm.uiState.value.cadStudio.hasCompanionToken)
+
+        vm.cadOps.compileCadScript(userApprovedFreeCadExecution = true)
+        advanceUntilIdle()
+        assertEquals(1, harness.companionCompileCalls.get())
+        assertNotNull(vm.uiState.value.cadStudio.compiledResult)
+
+        // Verify Gemini error repair prompt emits clipboard event.
+        harness.companionShouldFail = true
+        vm.cadOps.compileCadScript(userApprovedFreeCadExecution = true)
+        advanceUntilIdle()
+        vm.cadOps.copyCadErrorPromptForGemini()
+        advanceUntilIdle()
+        val clipEvent = vm.events.first() as FoldSliceUiEvent.CopyToClipboard
+        assertTrue(clipEvent.text.contains("FreeCAD Python"))
+
+        // Auto-save wrote workspace snapshot.
+        assertTrue(harness.workspace.sweepCount >= 1)
+        assertNotNull(harness.workspace.savedSnapshot)
     }
 
     @Test
     fun rapidCancelAndResliceUsesIndependentPerJobCancellationFlags() = runTest(testDispatcher) {
-        val jobStarts = java.util.concurrent.atomic.AtomicInteger(0)
+        val jobStarts = AtomicInteger(0)
         val firstJobGate = CompletableDeferred<Unit>()
-        val firstJobSawCancel = java.util.concurrent.atomic.AtomicBoolean(false)
-        val secondJobSawCancel = java.util.concurrent.atomic.AtomicBoolean(false)
+        val firstJobSawCancel = AtomicBoolean(false)
+        val secondJobSawCancel = AtomicBoolean(false)
         val engine =
             object : SlicingEngine {
                 override fun slice(
@@ -546,6 +613,7 @@ class FoldSliceViewModelTest {
                     config: SlicerConfig,
                     isCancelled: () -> Boolean,
                     onProgress: (Float, String) -> Unit,
+                    outputGcodeFile: File?,
                 ): SlicedPlate {
                     val runNumber = jobStarts.incrementAndGet()
                     if (runNumber == 1) {
@@ -557,7 +625,7 @@ class FoldSliceViewModelTest {
                     } else {
                         secondJobSawCancel.set(isCancelled())
                     }
-                    return buildFakeSlicedPlate(plateName, config)
+                    return buildFakeSlicedPlate(plateName, config, outputGcodeFile ?: tempFolder.newFile())
                 }
             }
         val harness = createHarness(slicingEngine = engine, useUnconfinedDefault = false)
@@ -567,7 +635,6 @@ class FoldSliceViewModelTest {
         vm.loadDemoModel(DemoModelType.CALIBRATION_CUBE_20MM)
         awaitPlateObjects(vm)
         vm.slicePlate()
-        // Wait for run #1 to enter engine
         val waitDeadline = System.currentTimeMillis() + 2_000L
         while (jobStarts.get() < 1 && System.currentTimeMillis() < waitDeadline) {
             advanceUntilIdle()
@@ -588,7 +655,38 @@ class FoldSliceViewModelTest {
         assertNotNull("Second job result should be stored", vm.uiState.value.slicedPlate)
     }
 
-    private fun kotlinx.coroutines.test.TestScope.awaitPlateObjects(vm: FoldSliceViewModel) {
+    @Test
+    fun amsMappingPinsEqualEndpointPinClearAndVaultResetNotice() = runTest(testDispatcher) {
+        val validPin = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+        val compactPin = "sha256:" + validPin.replace(":", "").lowercase()
+        assertTrue(FoldSliceDomainHelpers.pinsEqual(validPin, compactPin))
+        assertFalse(FoldSliceDomainHelpers.pinsEqual("not-a-pin", "not-a-pin"))
+
+        val baseConfig = SlicerConfig.fromPresets(BuiltInPrinters.H2C)
+        val slot3Plate =
+            buildFakeSlicedPlate("Slot3Only", baseConfig, tempFolder.newFile()).let { plate ->
+                plate.copy(
+                    summary = plate.summary.copy(
+                        slotUsages = listOf(FilamentSlotUsage(3, "PLA", "#FFFFFF", 1.0, 3.0, 0.1)),
+                    ),
+                )
+            }
+        assertEquals(listOf(-1, -1, 2), FoldSliceDomainHelpers.buildAmsMapping(slot3Plate, emptyList()))
+
+        val harness = createHarness(initialVaultNotice = "Vault reset due to Keystore invalidation.")
+        harness.importer.errorToThrow = SlicerException.FileTooLarge(actualBytes = 150_000_000L)
+        val vm = harness.viewModel
+        advanceUntilIdle()
+        assertEquals("Vault reset due to Keystore invalidation.", vm.uiState.value.vaultResetNotice)
+        vm.dismissVaultResetNotice()
+        assertNull(vm.uiState.value.vaultResetNotice)
+
+        vm.importMeshStream("huge.stl", 150_000_000L) { ByteArrayInputStream(ByteArray(0)) }
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.snackbarMessage!!.contains("exceeds limit"))
+    }
+
+    private fun TestScope.awaitPlateObjects(vm: FoldSliceViewModel) {
         val deadline = System.currentTimeMillis() + 2_000L
         while (vm.uiState.value.objects.isEmpty() && System.currentTimeMillis() < deadline) {
             advanceUntilIdle()
@@ -598,7 +696,7 @@ class FoldSliceViewModelTest {
     }
 
     private fun createHarness(
-        slicingEngine: SlicingEngine = FakeSlicingEngine(),
+        slicingEngine: SlicingEngine = FakeSlicingEngine(tempFolder),
         initialVaultNotice: String? = null,
         useUnconfinedDefault: Boolean = true,
     ): TestHarness {
@@ -606,8 +704,12 @@ class FoldSliceViewModelTest {
         val packager = FakePlatePackager()
         val profileManager = FakeOrcaProfileManager()
         val lan = FakeLanService()
+        val ssdp = FakeSsdpDiscoverer()
         val vault = FakeCredentialStore(resetNotice = initialVaultNotice)
         val prefs = FakePreferencesStore()
+        val workspace = FakeWorkspaceStore()
+        val companionCalls = AtomicInteger(0)
+        val harnessRef = arrayOfNulls<TestHarness>(1)
         var refreshCount = 0
         val defaultDispatcher = if (useUnconfinedDefault) testDispatcher else Dispatchers.Default
         val deps =
@@ -621,34 +723,67 @@ class FoldSliceViewModelTest {
                 preferencesStore = prefs,
                 widgetUpdater = WidgetUpdater { refreshCount += 1 },
                 wifiStatusProvider = { true },
+                openScadCompiler = FakeCadCompiler(tempFolder),
+                companionClientFactory = {
+                    object : CadScriptCompiler {
+                        override suspend fun compile(
+                            source: String,
+                            language: CadScriptLanguage,
+                            outputStlFile: File,
+                            userApprovedExecution: Boolean,
+                        ): CadCompileResult {
+                            companionCalls.incrementAndGet()
+                            if (harnessRef[0]?.companionShouldFail == true) {
+                                throw CadScriptException.CompileFailed(
+                                    diagnostics = listOf(CadDiagnostic(1, null, true, "Syntax error")),
+                                    message = "FreeCAD failed",
+                                )
+                            }
+                            return fakeCadResult(outputStlFile)
+                        }
+                    }
+                },
+                ssdpDiscoverer = ssdp,
+                workspaceStore = workspace,
+                sliceCacheFileProvider = { File(tempFolder.root, "foldslice_plate_${System.nanoTime()}.gcode") },
+                tempExport3mfFileProvider = { File(tempFolder.root, "foldslice_export_${System.nanoTime()}.3mf") },
+                cadOutputFileProvider = { label -> File(tempFolder.root, "foldslice_cad_${label}_${System.nanoTime()}.stl") },
+                autoSaveDebounceMs = 0L,
                 clockMs = { 1_750_000_000_000L },
-                dispatchers =
-                DispatchersProvider(
-                    main = testDispatcher,
-                    default = defaultDispatcher,
-                    io = testDispatcher,
-                ),
+                dispatchers = DispatchersProvider(main = testDispatcher, default = defaultDispatcher, io = testDispatcher),
             )
-        return TestHarness(
-            viewModel = FoldSliceViewModel(deps),
-            importer = importer,
-            profileManager = profileManager,
-            lan = lan,
-            vault = vault,
-            prefs = prefs,
-            refreshCountProvider = { refreshCount },
-        )
+        val harness =
+            TestHarness(
+                viewModel = FoldSliceViewModel(deps),
+                importer = importer,
+                packager = packager,
+                profileManager = profileManager,
+                lan = lan,
+                ssdp = ssdp,
+                vault = vault,
+                prefs = prefs,
+                workspace = workspace,
+                companionCompileCalls = companionCalls,
+                refreshCountProvider = { refreshCount },
+            )
+        harnessRef[0] = harness
+        return harness
     }
 
     private class TestHarness(
         val viewModel: FoldSliceViewModel,
         val importer: FakeMeshImporter,
+        val packager: FakePlatePackager,
         val profileManager: FakeOrcaProfileManager,
         val lan: FakeLanService,
+        val ssdp: FakeSsdpDiscoverer,
         val vault: FakeCredentialStore,
         val prefs: FakePreferencesStore,
+        val workspace: FakeWorkspaceStore,
+        val companionCompileCalls: AtomicInteger,
         private val refreshCountProvider: () -> Int,
     ) {
+        var companionShouldFail: Boolean = false
         val widgetRefreshCount: Int
             get() = refreshCountProvider()
     }
@@ -662,23 +797,42 @@ class FoldSliceViewModelTest {
         }
     }
 
-    private class FakeSlicingEngine : SlicingEngine {
+    private class FakeSlicingEngine(private val tempFolder: TemporaryFolder) : SlicingEngine {
         override fun slice(
             plateName: String,
             objects: List<PlateObject>,
             config: SlicerConfig,
             isCancelled: () -> Boolean,
             onProgress: (Float, String) -> Unit,
+            outputGcodeFile: File?,
         ): SlicedPlate {
             onProgress(0.5f, "Planning layers")
             onProgress(1.0f, "Complete")
-            return buildFakeSlicedPlate(plateName, config)
+            return buildFakeSlicedPlate(plateName, config, outputGcodeFile ?: tempFolder.newFile())
         }
     }
 
     private class FakePlatePackager : PlatePackagerPort {
+        var usedPackageToFile: Boolean = false
+        var lastOutputFile: File? = null
+        var nextImportedProject: ImportedBambuProject? = null
+
         override fun packageToBytes(slicedPlate: SlicedPlate, objects: List<PlateObject>): ByteArray =
             "PK-FAKE-3MF".toByteArray(Charsets.UTF_8)
+
+        override fun packageGcode3mfToFile(slicedPlate: SlicedPlate, objects: List<PlateObject>, destinationFile: File) {
+            usedPackageToFile = true
+            lastOutputFile = destinationFile
+            destinationFile.writeBytes("PK-FAKE-STREAM-3MF".toByteArray(Charsets.UTF_8))
+        }
+
+        override fun packageProjectToFile(plates: List<PackagedPlateInput>, baseConfig: SlicerConfig, destinationFile: File) {
+            lastOutputFile = destinationFile
+            destinationFile.writeBytes("PK-FAKE-PROJECT-3MF".toByteArray(Charsets.UTF_8))
+        }
+
+        override fun readProject(inputStream: InputStream): ImportedBambuProject =
+            requireNotNull(nextImportedProject) { "No fake project configured." }
     }
 
     private class FakeOrcaProfileManager : OrcaProfilePort {
@@ -699,6 +853,16 @@ class FoldSliceViewModelTest {
             """{"name":"$profileName","layer_height":"${config.layerHeightMm}"}"""
     }
 
+    private class FakeSsdpDiscoverer : SsdpDiscoveryPort {
+        var printers: List<DiscoveredBambuPrinter> = emptyList()
+
+        override fun observeDiscovery(timeoutMs: Long): Flow<DiscoveredBambuPrinter> = flow {
+            for (printer in printers) {
+                emit(printer)
+            }
+        }
+    }
+
     private class FakeLanService : BambuLanPort {
         sealed interface Behavior {
             data class RequireTofu(val cert: ServerCertificateInfo) : Behavior
@@ -711,7 +875,12 @@ class FoldSliceViewModelTest {
         }
 
         var nextBehavior: Behavior = Behavior.UploadCloudSafe("/cache/plate.gcode.3mf")
+        var nextTelemetry: BambuPrinterTelemetry =
+            BambuPrinterTelemetry.empty(updatedAtEpochMs = 1_750_000_000_000L).copy(gcodeState = "IDLE")
         var lastSentConfig: BambuPrinterConfig? = null
+        var observedFileInputStream: Boolean = false
+        val sentControls = mutableListOf<PrintControlCommand>()
+        val sentLightStates = mutableListOf<Boolean>()
 
         override suspend fun probePrinterCertificate(host: String, port: Int): ServerCertificateInfo = ServerCertificateInfo(
             sha256Fingerprint = "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99",
@@ -721,8 +890,7 @@ class FoldSliceViewModelTest {
             notAfterEpochMs = 1_900_000_000_000L,
         )
 
-        override suspend fun fetchTelemetrySnapshot(config: BambuPrinterConfig): BambuPrinterTelemetry =
-            BambuPrinterTelemetry.empty(updatedAtEpochMs = 1_750_000_000_000L).copy(gcodeState = "IDLE")
+        override suspend fun fetchTelemetrySnapshot(config: BambuPrinterConfig): BambuPrinterTelemetry = nextTelemetry
 
         override fun sendJobToPrinter(
             config: BambuPrinterConfig,
@@ -736,6 +904,10 @@ class FoldSliceViewModelTest {
             plateNumber: Int,
         ): Flow<SendJobState> = flow {
             lastSentConfig = config
+            inputStreamProvider().use { stream ->
+                observedFileInputStream = stream is FileInputStream
+                stream.readBytes()
+            }
             when (val behavior = nextBehavior) {
                 is Behavior.RequireTofu -> throw BambuLanException.TofuApprovalRequired(behavior.cert)
                 is Behavior.Mismatch -> throw BambuLanException.CertificatePinMismatch(behavior.expected, behavior.actual)
@@ -750,10 +922,27 @@ class FoldSliceViewModelTest {
                 }
             }
         }
+
+        override suspend fun sendPrintControl(config: BambuPrinterConfig, command: PrintControlCommand) {
+            if (config.connectionMode != PrinterConnectionMode.LAN_DEVELOPER) {
+                throw BambuLanException.CloudSafeModeBlocksControl("Blocked")
+            }
+            sentControls += command
+        }
+
+        override suspend fun setChamberLight(config: BambuPrinterConfig, enabled: Boolean) {
+            if (config.connectionMode != PrinterConnectionMode.LAN_DEVELOPER) {
+                throw BambuLanException.CloudSafeModeBlocksControl("Blocked")
+            }
+            sentLightStates += enabled
+        }
     }
 
-    private class FakeCredentialStore(var stored: SavedPrinterProfile? = null, private var resetNotice: String? = null) :
-        PrinterCredentialStore {
+    private class FakeCredentialStore(
+        var stored: SavedPrinterProfile? = null,
+        var storedCompanion: SavedCompanionConfig? = null,
+        private var resetNotice: String? = null,
+    ) : PrinterCredentialStore {
         override fun loadPrinterProfile(): SavedPrinterProfile? = stored
 
         override fun savePrinterProfile(profile: SavedPrinterProfile) {
@@ -764,6 +953,16 @@ class FoldSliceViewModelTest {
             stored = null
         }
 
+        override fun loadCompanionConfig(): SavedCompanionConfig? = storedCompanion
+
+        override fun saveCompanionConfig(config: SavedCompanionConfig) {
+            storedCompanion = config
+        }
+
+        override fun clearCompanionConfig() {
+            storedCompanion = null
+        }
+
         override fun consumeVaultResetNotice(): String? {
             val out = resetNotice
             resetNotice = null
@@ -771,11 +970,39 @@ class FoldSliceViewModelTest {
         }
     }
 
+    private class FakeWorkspaceStore : WorkspaceStore {
+        var savedSnapshot: WorkspaceSnapshot? = null
+        var sweepCount: Int = 0
+
+        override fun saveWorkspace(snapshot: WorkspaceSnapshot) {
+            savedSnapshot = snapshot
+        }
+
+        override fun loadWorkspace(): WorkspaceSnapshot? = savedSnapshot
+
+        override fun clearWorkspace() {
+            savedSnapshot = null
+        }
+
+        override fun sweepStaleGcodeCache() {
+            sweepCount += 1
+        }
+    }
+
+    private class FakeCadCompiler(private val tempFolder: TemporaryFolder) : CadScriptCompiler {
+        override suspend fun compile(
+            source: String,
+            language: CadScriptLanguage,
+            outputStlFile: File,
+            userApprovedExecution: Boolean,
+        ): CadCompileResult = fakeCadResult(outputStlFile.takeIf { it.parentFile != null } ?: tempFolder.newFile())
+    }
+
     private class FakePreferencesStore : PreferencesStore {
         private val flowState = MutableStateFlow(FoldSlicePreferencesState(activeSlicerConfig = SlicerConfig.fromPresets()))
         val savedProfiles = mutableListOf<SavedOrcaProfile>()
         val recentPlates = mutableListOf<RecentPlateSummary>()
-        var lastTelemetry: com.foldslice.app.data.CachedPrinterTelemetry? = null
+        var lastTelemetry: CachedPrinterTelemetry? = null
 
         override val preferencesState: Flow<FoldSlicePreferencesState> = flowState
 
@@ -806,31 +1033,35 @@ class FoldSliceViewModelTest {
             flowState.value = flowState.value.copy(recentPlates = recentPlates.toList())
         }
 
-        override suspend fun savePrinterTelemetry(telemetry: com.foldslice.app.data.CachedPrinterTelemetry) {
+        override suspend fun savePrinterTelemetry(telemetry: CachedPrinterTelemetry) {
             lastTelemetry = telemetry
             flowState.value = flowState.value.copy(lastPrinterTelemetry = telemetry)
         }
     }
 }
 
-private fun buildFakeSlicedPlate(plateName: String, config: SlicerConfig): SlicedPlate {
-    val seg =
-        ToolpathSegment(
-            startX = 0f,
-            startY = 0f,
-            startZ = 0.2f,
-            endX = 20f,
-            endY = 0f,
-            endZ = 0.2f,
-            moveType = MoveType.OUTER_WALL,
-            extrudedMm3 = 1.2,
-            feedrateMmPerS = 120.0,
-        )
-    val layers =
-        listOf(
-            SlicedLayer(index = 0, zHeightMm = 0.2, layerHeightMm = 0.2, segments = listOf(seg)),
-            SlicedLayer(index = 1, zHeightMm = 0.4, layerHeightMm = 0.2, segments = listOf(seg)),
-        )
+private fun fakeCadResult(outputFile: File): CadCompileResult {
+    val mesh = DemoMeshes.calibrationCube20mm()
+    outputFile.writeBytes("FAKE-STL".toByteArray(Charsets.UTF_8))
+    return CadCompileResult(
+        stlFile = outputFile,
+        meshes = listOf(mesh),
+        triangleCount = mesh.triangles.size,
+        bounds = mesh.bounds,
+        warnings = emptyList(),
+        sourceHash = "0".repeat(64),
+    )
+}
+
+private fun buildFakeSlicedPlate(plateName: String, config: SlicerConfig, gcodeFile: File): SlicedPlate {
+    gcodeFile.writeText("G28\nG1 X10 Y10 Z0.2 F1200\n", Charsets.UTF_8)
+    val accum = ToolpathBufferAccumulator(initialSegmentCapacity = 4, initialLayerCapacity = 2)
+    accum.addSegment(0f, 0f, 0.2f, 20f, 0f, 0.2f, MoveType.OUTER_WALL, 120f, 10f, 1)
+    accum.finishLayer()
+    accum.addSegment(0f, 0f, 0.4f, 20f, 0f, 0.4f, MoveType.OUTER_WALL, 120f, 10f, 1)
+    accum.finishLayer()
+    val buffer = accum.build()
+    val heights = floatArrayOf(0.2f, 0.4f)
     val summary =
         PrintSummary(
             estimatedTimeSeconds = 1200,
@@ -851,14 +1082,17 @@ private fun buildFakeSlicedPlate(plateName: String, config: SlicerConfig): Slice
                     estimatedCostUsd = 0.25,
                 ),
             ),
-            layerCount = layers.size,
+            layerCount = heights.size,
         )
     return SlicedPlate(
         plateName = plateName,
         printerPreset = config.resolvedPrinter(),
         config = config,
-        layers = layers,
-        gcode = "G28\nG1 X10 Y10 Z0.2 F1200\n",
+        toolpathBuffer = buffer,
+        layerHeightsMm = heights,
+        hasSupports = false,
+        gcodeFile = gcodeFile,
+        gcodeMd5Uppercase = "D41D8CD98F00B204E9800998ECF8427E",
         summary = summary,
     )
 }

@@ -113,6 +113,7 @@ class PrinterStatusRefreshWorker(appContext: Context, workerParams: WorkerParame
         is BambuLanException.CertificatePinMismatch -> "Printer TLS certificate changed; re-verify in app."
         is BambuLanException.AuthenticationFailed -> "Printer rejected LAN access code."
         is BambuLanException.CloudSafeModeBlocksAutoStart -> "Cloud-Safe mode is active."
+        is BambuLanException.CloudSafeModeBlocksControl -> "Cloud-Safe mode blocks remote controls."
         is BambuLanException.ProtocolError -> "Unexpected response from printer."
         is BambuLanException.TransportIoError -> "Printer unreachable on local Wi-Fi."
     }

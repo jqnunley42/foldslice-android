@@ -2,24 +2,38 @@ package com.foldslice.app.viewmodel
 
 import android.content.Context
 import com.foldslice.app.data.AppThemeMode
+import com.foldslice.app.data.CachedPrinterTelemetry
+import com.foldslice.app.data.FileWorkspaceRepository
 import com.foldslice.app.data.FoldSlicePreferencesRepository
 import com.foldslice.app.data.FoldSlicePreferencesState
+import com.foldslice.app.data.NoOpWorkspaceStore
 import com.foldslice.app.data.RecentPlateSummary
 import com.foldslice.app.data.SavedOrcaProfile
+import com.foldslice.app.data.WorkspaceStore
 import com.foldslice.app.network.WifiNetworkSocketBinder
+import com.foldslice.app.security.SavedCompanionConfig
 import com.foldslice.app.security.SavedPrinterProfile
 import com.foldslice.app.security.TinkCredentialVault
 import com.foldslice.app.widget.updateFoldSliceWidgets
 import com.foldslice.bambu3mf.packager.Bambu3mfPackager
+import com.foldslice.bambu3mf.packager.Bambu3mfProjectReader
+import com.foldslice.bambu3mf.packager.ImportedBambuProject
+import com.foldslice.bambu3mf.packager.PackagedPlateInput
 import com.foldslice.bambu3mf.profile.OrcaProfileManager
 import com.foldslice.bambu3mf.profile.ProfileImportResult
 import com.foldslice.bambulan.BambuLanProtocolConstants
 import com.foldslice.bambulan.BambuLanService
 import com.foldslice.bambulan.model.BambuPrinterConfig
 import com.foldslice.bambulan.model.BambuPrinterTelemetry
+import com.foldslice.bambulan.model.DiscoveredBambuPrinter
+import com.foldslice.bambulan.model.PrintControlCommand
 import com.foldslice.bambulan.model.SendJobState
 import com.foldslice.bambulan.model.ServerCertificateInfo
+import com.foldslice.bambulan.ssdp.BambuSsdpDiscoverer
 import com.foldslice.bambulan.tls.TofuTlsSocketConnector
+import com.foldslice.cadscript.CadScriptCompiler
+import com.foldslice.cadscript.CompanionCadClient
+import com.foldslice.cadscript.WebViewOpenScadCompiler
 import com.foldslice.slicercore.engine.FoldSliceEngine
 import com.foldslice.slicercore.model.Mesh3D
 import com.foldslice.slicercore.model.PlateObject
@@ -31,7 +45,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonObject
+import java.io.File
 import java.io.InputStream
+
+const val DEFAULT_SSDP_DISCOVERY_TIMEOUT_MS: Long = 3_000L
 
 interface MeshImporterPort {
     fun parse(fileName: String, inputProvider: () -> InputStream, declaredSizeBytes: Long? = null): List<Mesh3D>
@@ -39,12 +56,22 @@ interface MeshImporterPort {
 
 interface PlatePackagerPort {
     fun packageToBytes(slicedPlate: SlicedPlate, objects: List<PlateObject>): ByteArray
+
+    fun packageGcode3mfToFile(slicedPlate: SlicedPlate, objects: List<PlateObject>, destinationFile: File)
+
+    fun packageProjectToFile(plates: List<PackagedPlateInput>, baseConfig: SlicerConfig, destinationFile: File)
+
+    fun readProject(inputStream: InputStream): ImportedBambuProject
 }
 
 interface OrcaProfilePort {
     fun importProfileJson(jsonText: String, baseConfig: SlicerConfig, library: Map<String, JsonObject> = emptyMap()): ProfileImportResult
 
     fun exportProcessAndFilamentJson(config: SlicerConfig, profileName: String): String
+}
+
+interface SsdpDiscoveryPort {
+    fun observeDiscovery(timeoutMs: Long = DEFAULT_SSDP_DISCOVERY_TIMEOUT_MS): Flow<DiscoveredBambuPrinter>
 }
 
 interface BambuLanPort {
@@ -63,6 +90,10 @@ interface BambuLanPort {
         bedLeveling: Boolean,
         plateNumber: Int,
     ): Flow<SendJobState>
+
+    suspend fun sendPrintControl(config: BambuPrinterConfig, command: PrintControlCommand)
+
+    suspend fun setChamberLight(config: BambuPrinterConfig, enabled: Boolean)
 }
 
 interface PrinterCredentialStore {
@@ -71,6 +102,12 @@ interface PrinterCredentialStore {
     fun savePrinterProfile(profile: SavedPrinterProfile)
 
     fun clearPrinterProfile()
+
+    fun loadCompanionConfig(): SavedCompanionConfig?
+
+    fun saveCompanionConfig(config: SavedCompanionConfig)
+
+    fun clearCompanionConfig()
 
     fun consumeVaultResetNotice(): String?
 }
@@ -90,7 +127,7 @@ interface PreferencesStore {
 
     suspend fun recordRecentPlate(plate: RecentPlateSummary)
 
-    suspend fun savePrinterTelemetry(telemetry: com.foldslice.app.data.CachedPrinterTelemetry)
+    suspend fun savePrinterTelemetry(telemetry: CachedPrinterTelemetry)
 }
 
 fun interface WidgetUpdater {
@@ -108,6 +145,10 @@ enum class ExportTarget(val extension: String, val mimeType: String) {
         extension = ".gcode.3mf",
         mimeType = "application/vnd.ms-package.3dmanufacturing-3dmodel",
     ),
+    PROJECT_3MF(
+        extension = ".3mf",
+        mimeType = "application/vnd.ms-package.3dmanufacturing-3dmodel",
+    ),
     RAW_GCODE(
         extension = ".gcode",
         mimeType = "text/plain",
@@ -122,8 +163,10 @@ data class ExportedArtifact(
     val target: ExportTarget,
     val fileName: String,
     val mimeType: String,
-    val bytes: ByteArray,
+    val bytes: ByteArray = ByteArray(0),
     val shareAfterSave: Boolean = false,
+    val sourceFile: File? = null,
+    val deleteSourceAfterUse: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -132,7 +175,9 @@ data class ExportedArtifact(
             fileName == other.fileName &&
             mimeType == other.mimeType &&
             bytes.contentEquals(other.bytes) &&
-            shareAfterSave == other.shareAfterSave
+            shareAfterSave == other.shareAfterSave &&
+            sourceFile == other.sourceFile &&
+            deleteSourceAfterUse == other.deleteSourceAfterUse
     }
 
     override fun hashCode(): Int {
@@ -141,6 +186,8 @@ data class ExportedArtifact(
         result = 31 * result + mimeType.hashCode()
         result = 31 * result + bytes.contentHashCode()
         result = 31 * result + shareAfterSave.hashCode()
+        result = 31 * result + (sourceFile?.hashCode() ?: 0)
+        result = 31 * result + deleteSourceAfterUse.hashCode()
         return result
     }
 }
@@ -155,18 +202,32 @@ data class FoldSliceDependencies(
     val preferencesStore: PreferencesStore,
     val widgetUpdater: WidgetUpdater,
     val wifiStatusProvider: () -> Boolean,
+    val openScadCompiler: CadScriptCompiler,
+    val companionClientFactory: (SavedCompanionConfig) -> CadScriptCompiler,
+    val ssdpDiscoverer: SsdpDiscoveryPort = RealSsdpDiscoveryAdapter(),
+    val workspaceStore: WorkspaceStore = NoOpWorkspaceStore,
+    val sliceCacheFileProvider: () -> File = { File.createTempFile(FileWorkspaceRepository.SLICE_CACHE_PREFIX, ".gcode") },
+    val tempExport3mfFileProvider: () -> File = { File.createTempFile(FileWorkspaceRepository.EXPORT_3MF_PREFIX, ".3mf") },
+    val cadOutputFileProvider: (String) -> File = { label ->
+        File.createTempFile("${FileWorkspaceRepository.CAD_STL_PREFIX}${FoldSliceDomainHelpers.slugify(label)}_", ".stl")
+    },
+    val autoSaveDebounceMs: Long = DEFAULT_AUTOSAVE_DEBOUNCE_MS,
     val clockMs: () -> Long = { System.currentTimeMillis() },
     val dispatchers: DispatchersProvider = DispatchersProvider(),
 ) {
     companion object {
+        const val DEFAULT_AUTOSAVE_DEBOUNCE_MS: Long = 500L
+
         fun createProduction(context: Context, socketBinder: WifiNetworkSocketBinder): FoldSliceDependencies {
             val appContext = context.applicationContext
             val repository = FoldSlicePreferencesRepository.create(appContext)
             val vault = TinkCredentialVault.create(appContext)
+            val workspaceRepository = FileWorkspaceRepository.create(appContext)
             val realLanService =
                 BambuLanService(
                     tlsConnector = TofuTlsSocketConnector(socketFactoryProvider = socketBinder),
                 )
+            val cacheDir = appContext.cacheDir
             return FoldSliceDependencies(
                 meshImporter = RealMeshImporterAdapter,
                 slicingEngine = FoldSliceEngine(),
@@ -177,6 +238,18 @@ data class FoldSliceDependencies(
                 preferencesStore = RealPreferencesStoreAdapter(repository),
                 widgetUpdater = WidgetUpdater { updateFoldSliceWidgets(appContext) },
                 wifiStatusProvider = { socketBinder.isWifiConnected() },
+                openScadCompiler = WebViewOpenScadCompiler(context = appContext),
+                companionClientFactory = { config ->
+                    CompanionCadClient(
+                        baseUrl = config.serverUrl,
+                        bearerToken = config.bearerToken,
+                    )
+                },
+                ssdpDiscoverer = RealSsdpDiscoveryAdapter(),
+                workspaceStore = workspaceRepository,
+                sliceCacheFileProvider = { FileWorkspaceRepository.createManagedSliceCacheFile(cacheDir) },
+                tempExport3mfFileProvider = { FileWorkspaceRepository.createManagedExport3mfFile(cacheDir) },
+                cadOutputFileProvider = { label -> FileWorkspaceRepository.createManagedCadStlFile(cacheDir, label) },
             )
         }
     }
@@ -194,6 +267,24 @@ private object RealMeshImporterAdapter : MeshImporterPort {
 private object RealPlatePackagerAdapter : PlatePackagerPort {
     override fun packageToBytes(slicedPlate: SlicedPlate, objects: List<PlateObject>): ByteArray =
         Bambu3mfPackager.packageToBytes(slicedPlate = slicedPlate, objects = objects)
+
+    override fun packageGcode3mfToFile(slicedPlate: SlicedPlate, objects: List<PlateObject>, destinationFile: File) {
+        Bambu3mfPackager.packageGcode3mfToFile(
+            slicedPlate = slicedPlate,
+            objects = objects,
+            destinationFile = destinationFile,
+        )
+    }
+
+    override fun packageProjectToFile(plates: List<PackagedPlateInput>, baseConfig: SlicerConfig, destinationFile: File) {
+        Bambu3mfPackager.packageProjectToFile(
+            plates = plates,
+            baseConfig = baseConfig,
+            destinationFile = destinationFile,
+        )
+    }
+
+    override fun readProject(inputStream: InputStream): ImportedBambuProject = Bambu3mfProjectReader.readProject(inputStream)
 }
 
 private object RealOrcaProfileAdapter : OrcaProfilePort {
@@ -206,6 +297,10 @@ private object RealOrcaProfileAdapter : OrcaProfilePort {
 
     override fun exportProcessAndFilamentJson(config: SlicerConfig, profileName: String): String =
         OrcaProfileManager.exportProcessAndFilamentJson(config = config, profileName = profileName)
+}
+
+private class RealSsdpDiscoveryAdapter(private val discoverer: BambuSsdpDiscoverer = BambuSsdpDiscoverer()) : SsdpDiscoveryPort {
+    override fun observeDiscovery(timeoutMs: Long): Flow<DiscoveredBambuPrinter> = discoverer.observeDiscovery(timeoutMs = timeoutMs)
 }
 
 private class RealBambuLanAdapter(private val service: BambuLanService) : BambuLanPort {
@@ -236,6 +331,14 @@ private class RealBambuLanAdapter(private val service: BambuLanService) : BambuL
         bedLeveling = bedLeveling,
         plateNumber = plateNumber,
     )
+
+    override suspend fun sendPrintControl(config: BambuPrinterConfig, command: PrintControlCommand) {
+        service.sendPrintControl(config = config, command = command)
+    }
+
+    override suspend fun setChamberLight(config: BambuPrinterConfig, enabled: Boolean) {
+        service.setChamberLight(config = config, enabled = enabled)
+    }
 }
 
 private class RealCredentialVaultAdapter(private val vault: TinkCredentialVault) : PrinterCredentialStore {
@@ -247,6 +350,16 @@ private class RealCredentialVaultAdapter(private val vault: TinkCredentialVault)
 
     override fun clearPrinterProfile() {
         vault.clearPrinterProfile()
+    }
+
+    override fun loadCompanionConfig(): SavedCompanionConfig? = vault.loadCompanionConfig()
+
+    override fun saveCompanionConfig(config: SavedCompanionConfig) {
+        vault.saveCompanionConfig(config)
+    }
+
+    override fun clearCompanionConfig() {
+        vault.clearCompanionConfig()
     }
 
     override fun consumeVaultResetNotice(): String? = vault.consumeVaultResetNotice()
@@ -279,7 +392,7 @@ private class RealPreferencesStoreAdapter(private val repository: FoldSlicePrefe
         repository.recordRecentPlate(plate)
     }
 
-    override suspend fun savePrinterTelemetry(telemetry: com.foldslice.app.data.CachedPrinterTelemetry) {
+    override suspend fun savePrinterTelemetry(telemetry: CachedPrinterTelemetry) {
         repository.savePrinterTelemetry(telemetry)
     }
 }

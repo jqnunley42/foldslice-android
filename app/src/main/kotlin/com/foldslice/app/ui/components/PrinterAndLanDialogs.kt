@@ -19,11 +19,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WifiFind
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -31,13 +35,16 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -61,8 +68,11 @@ import com.foldslice.app.viewmodel.DemoModelType
 import com.foldslice.app.viewmodel.FoldSliceUiState
 import com.foldslice.app.viewmodel.PendingDialog
 import com.foldslice.app.widget.WidgetFormatters
+import com.foldslice.bambulan.model.DiscoveredBambuPrinter
+import com.foldslice.bambulan.model.PrintControlCommand
 import com.foldslice.bambulan.model.PrinterConnectionMode
 import com.foldslice.bambulan.model.ServerCertificateInfo
+import com.foldslice.slicercore.calibration.CalibrationTestType
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,49 +80,57 @@ import java.util.Locale
 private val MIN_TOUCH = 48.dp
 private const val MAX_DISPLAYED_APPLIED_KEYS = 18
 
+data class PrinterDialogActions(
+    val onDismissDialog: () -> Unit,
+    val onImportMeshFile: () -> Unit,
+    val onLoadDemoModel: (DemoModelType) -> Unit,
+    val onSavePrinterProfile: (SavedPrinterProfile, probeImmediately: Boolean) -> Unit,
+    val onForgetPrinterPin: () -> Unit,
+    val onClearPrinterProfile: () -> Unit,
+    val onRefreshTelemetry: () -> Unit,
+    val onApproveTofu: () -> Unit,
+    val onTrustNewCertAfterMismatch: () -> Unit,
+    val onRejectCertificate: () -> Unit,
+    val onOpenBambuHandy: () -> Unit,
+    val onDiscoverPrinters: () -> Unit = {},
+    val onCancelPrinterDiscovery: () -> Unit = {},
+    val onSendPrintControl: (PrintControlCommand) -> Unit = {},
+    val onSetChamberLight: (Boolean) -> Unit = {},
+    val onSaveCompanionConfig: (url: String, token: String) -> Unit = { _, _ -> },
+    val onClearCompanionConfig: () -> Unit = {},
+    val onGenerateCalibrationPlate: (CalibrationTestType, startTempC: Int, endTempC: Int) -> Unit = { _, _, _ -> },
+)
+
 @Composable
-fun FoldSliceDialogHost(
-    state: FoldSliceUiState,
-    onDismissDialog: () -> Unit,
-    onImportMeshFile: () -> Unit,
-    onLoadDemoModel: (DemoModelType) -> Unit,
-    onSavePrinterProfile: (SavedPrinterProfile, probeImmediately: Boolean) -> Unit,
-    onForgetPrinterPin: () -> Unit,
-    onClearPrinterProfile: () -> Unit,
-    onRefreshTelemetry: () -> Unit,
-    onApproveTofu: () -> Unit,
-    onTrustNewCertAfterMismatch: () -> Unit,
-    onRejectCertificate: () -> Unit,
-    onOpenBambuHandy: () -> Unit,
-) {
+fun FoldSliceDialogHost(state: FoldSliceUiState, actions: PrinterDialogActions) {
     when (val dialog = state.pendingDialog) {
         PendingDialog.None -> Unit
+        PendingDialog.CalibrationGenerator -> {
+            CalibrationGeneratorDialog(
+                maxNozzleTempC = state.activePrinter.maxNozzleTempC,
+                onDismiss = actions.onDismissDialog,
+                onGenerate = actions.onGenerateCalibrationPlate,
+            )
+        }
         PendingDialog.DemoAndImportPicker -> {
             DemoAndImportDialog(
-                onDismiss = onDismissDialog,
-                onImportMeshFile = onImportMeshFile,
-                onLoadDemoModel = onLoadDemoModel,
+                onDismiss = actions.onDismissDialog,
+                onImportMeshFile = actions.onImportMeshFile,
+                onLoadDemoModel = actions.onLoadDemoModel,
             )
         }
         PendingDialog.PrinterConfig -> {
             PrinterConfigDialog(
-                existing = state.savedPrinterProfile,
-                isWifiConnected = state.isWifiConnected,
-                lastTelemetry = state.lastTelemetry,
-                isRefreshingTelemetry = state.isRefreshingTelemetry,
-                onDismiss = onDismissDialog,
-                onSave = onSavePrinterProfile,
-                onForgetPin = onForgetPrinterPin,
-                onClearCredentials = onClearPrinterProfile,
-                onRefreshTelemetry = onRefreshTelemetry,
+                state = state,
+                actions = actions,
             )
         }
         is PendingDialog.TofuApproval -> {
             TofuApprovalDialog(
                 certificate = dialog.certificate,
                 printerName = dialog.pendingProfile.displayName,
-                onApprove = onApproveTofu,
-                onReject = onRejectCertificate,
+                onApprove = actions.onApproveTofu,
+                onReject = actions.onRejectCertificate,
             )
         }
         is PendingDialog.CertMismatchAlert -> {
@@ -120,29 +138,29 @@ fun FoldSliceDialogHost(
                 expectedPin = dialog.expectedPin,
                 actualCertificate = dialog.actualCertificate,
                 printerName = dialog.pendingProfile.displayName,
-                onAbort = onRejectCertificate,
-                onTrustNew = onTrustNewCertAfterMismatch,
+                onAbort = actions.onRejectCertificate,
+                onTrustNew = actions.onTrustNewCertAfterMismatch,
             )
         }
         is PendingDialog.OrcaImportResult -> {
             OrcaImportResultDialog(
                 result = dialog.result,
-                onDismiss = onDismissDialog,
+                onDismiss = actions.onDismissDialog,
             )
         }
         is PendingDialog.CloudSafeUploadComplete -> {
             CloudSafeCompleteDialog(
                 remotePath = dialog.remotePath,
                 printerName = dialog.printerName,
-                onOpenBambuHandy = onOpenBambuHandy,
-                onDismiss = onDismissDialog,
+                onOpenBambuHandy = actions.onOpenBambuHandy,
+                onDismiss = actions.onDismissDialog,
             )
         }
         is PendingDialog.LanDeveloperUploadComplete -> {
             LanDeveloperCompleteDialog(
                 remotePath = dialog.remotePath,
                 printerName = dialog.printerName,
-                onDismiss = onDismissDialog,
+                onDismiss = actions.onDismissDialog,
             )
         }
     }
@@ -201,17 +219,8 @@ private fun DemoAndImportDialog(onDismiss: () -> Unit, onImportMeshFile: () -> U
 }
 
 @Composable
-private fun PrinterConfigDialog(
-    existing: SavedPrinterProfile?,
-    isWifiConnected: Boolean,
-    lastTelemetry: CachedPrinterTelemetry?,
-    isRefreshingTelemetry: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (SavedPrinterProfile, probeImmediately: Boolean) -> Unit,
-    onForgetPin: () -> Unit,
-    onClearCredentials: () -> Unit,
-    onRefreshTelemetry: () -> Unit,
-) {
+private fun PrinterConfigDialog(state: FoldSliceUiState, actions: PrinterDialogActions) {
+    val existing = state.savedPrinterProfile
     var displayName by remember(existing) { mutableStateOf(existing?.displayName ?: "Bambu Lab H2C") }
     var host by remember(existing) { mutableStateOf(existing?.host.orEmpty()) }
     var serial by remember(existing) { mutableStateOf(existing?.serialNumber.orEmpty()) }
@@ -238,14 +247,25 @@ private fun PrinterConfigDialog(
         )
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Bambu Lab LAN Printer") },
+        onDismissRequest = actions.onDismissDialog,
+        title = { Text("Bambu Lab LAN & Companion") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                WifiStatusBanner(isWifiConnected = isWifiConnected)
+                WifiStatusBanner(isWifiConnected = state.isWifiConnected)
+                SsdpDiscoverySection(
+                    isDiscovering = state.isDiscoveringPrinters,
+                    discovered = state.discoveredPrinters,
+                    onDiscover = actions.onDiscoverPrinters,
+                    onCancel = actions.onCancelPrinterDiscovery,
+                    onSelectDiscovered = { printer ->
+                        displayName = printer.displayName
+                        host = printer.host
+                        serial = printer.serialNumber
+                    },
+                )
                 PrinterCredentialsFields(
                     displayName = displayName,
                     host = host,
@@ -262,20 +282,27 @@ private fun PrinterConfigDialog(
                 )
                 val pin = existing?.approvedCertSha256Pin
                 if (!pin.isNullOrBlank()) {
-                    PinnedCertCard(pin = pin, onForgetPin = onForgetPin)
+                    PinnedCertCard(pin = pin, onForgetPin = actions.onForgetPrinterPin)
                 }
-                if (lastTelemetry != null) {
-                    TelemetryPreviewCard(telemetry = lastTelemetry)
+                if (state.lastTelemetry != null) {
+                    TelemetryPreviewCard(telemetry = state.lastTelemetry)
                 }
                 if (existing != null) {
+                    PrinterRemoteControlsCard(
+                        isLanDeveloper = existing.connectionMode == PrinterConnectionMode.LAN_DEVELOPER,
+                        isBusy = state.isSendingPrinterControl,
+                        chamberLightOn = state.lastTelemetry?.chamberLightOn == true,
+                        onSendControl = actions.onSendPrintControl,
+                        onSetChamberLight = actions.onSetChamberLight,
+                    )
                     SavedPrinterActionsRow(
-                        isRefreshingTelemetry = isRefreshingTelemetry,
-                        onRefreshTelemetry = onRefreshTelemetry,
-                        onClearCredentials = onClearCredentials,
+                        isRefreshingTelemetry = state.isRefreshingTelemetry,
+                        onRefreshTelemetry = actions.onRefreshTelemetry,
+                        onClearCredentials = actions.onClearPrinterProfile,
                     )
                 }
                 OutlinedButton(
-                    onClick = { onSave(currentProfile, true) },
+                    onClick = { actions.onSavePrinterProfile(currentProfile, true) },
                     modifier =
                     Modifier
                         .fillMaxWidth()
@@ -285,22 +312,196 @@ private fun PrinterConfigDialog(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Save & Verify TLS Certificate")
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                CompanionServerSettingsCard(
+                    savedUrl = state.cadStudio.savedCompanionUrl,
+                    hasToken = state.cadStudio.hasCompanionToken,
+                    onSave = actions.onSaveCompanionConfig,
+                    onClear = actions.onClearCompanionConfig,
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
+            TextButton(onClick = actions.onDismissDialog, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
                 Text("Cancel")
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(currentProfile, false) },
+                onClick = { actions.onSavePrinterProfile(currentProfile, false) },
                 modifier = Modifier.heightIn(min = MIN_TOUCH),
             ) {
                 Text("Save")
             }
         },
     )
+}
+
+@Composable
+private fun SsdpDiscoverySection(
+    isDiscovering: Boolean,
+    discovered: List<DiscoveredBambuPrinter>,
+    onDiscover: () -> Unit,
+    onCancel: () -> Unit,
+    onSelectDiscovered: (DiscoveredBambuPrinter) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedButton(
+            onClick = if (isDiscovering) onCancel else onDiscover,
+            modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+        ) {
+            Icon(Icons.Rounded.WifiFind, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(if (isDiscovering) "Stop Wi-Fi Scan" else "Discover on Wi-Fi")
+        }
+        if (isDiscovering) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        discovered.forEach { printer ->
+            Card(
+                onClick = { onSelectDiscovered(printer) },
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+            ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                    Text(printer.displayName, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    val modelSuffix = printer.modelId?.let { " • $it" }.orEmpty()
+                    Text(
+                        text = "${printer.host} • ${printer.serialNumber}$modelSuffix",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrinterRemoteControlsCard(
+    isLanDeveloper: Boolean,
+    isBusy: Boolean,
+    chamberLightOn: Boolean,
+    onSendControl: (PrintControlCommand) -> Unit,
+    onSetChamberLight: (Boolean) -> Unit,
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Remote Printer Controls", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            if (!isLanDeveloper) {
+                Text(
+                    text =
+                    "Disabled in Cloud-Safe mode. Switch to LAN + Developer mode (and save) " +
+                        "to enable Pause, Resume, Stop, and Chamber Light.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { onSendControl(PrintControlCommand.PAUSE) },
+                    enabled = isLanDeveloper && !isBusy,
+                    modifier = Modifier.weight(1f).heightIn(min = MIN_TOUCH),
+                ) {
+                    Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Pause")
+                }
+                OutlinedButton(
+                    onClick = { onSendControl(PrintControlCommand.RESUME) },
+                    enabled = isLanDeveloper && !isBusy,
+                    modifier = Modifier.weight(1f).heightIn(min = MIN_TOUCH),
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Resume")
+                }
+                OutlinedButton(
+                    onClick = { onSendControl(PrintControlCommand.STOP) },
+                    enabled = isLanDeveloper && !isBusy,
+                    modifier = Modifier.weight(1f).heightIn(min = MIN_TOUCH),
+                ) {
+                    Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Stop")
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Chamber Light", style = MaterialTheme.typography.bodySmall)
+                Switch(
+                    checked = chamberLightOn,
+                    onCheckedChange = onSetChamberLight,
+                    enabled = isLanDeveloper && !isBusy,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompanionServerSettingsCard(savedUrl: String?, hasToken: Boolean, onSave: (String, String) -> Unit, onClear: () -> Unit) {
+    var url by remember(savedUrl) { mutableStateOf(savedUrl.orEmpty()) }
+    var token by remember { mutableStateOf("") }
+    var showToken by remember { mutableStateOf(false) }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("FreeCAD Companion Server (Optional)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "HTTPS only (cleartext http:// is blocked). Bearer token is encrypted in TinkCredentialVault.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedTextField(
+                value = url,
+                onValueChange = { url = it },
+                label = { Text("Companion HTTPS URL") },
+                placeholder = { Text("https://cad.local:8443") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = token,
+                onValueChange = { token = it },
+                label = { Text(if (hasToken) "Bearer Token (saved — enter to replace)" else "Bearer Token") },
+                singleLine = true,
+                visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(
+                        onClick = { showToken = !showToken },
+                        modifier = Modifier.size(MIN_TOUCH).semantics { contentDescription = "Toggle companion bearer token visibility" },
+                    ) {
+                        Icon(if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, contentDescription = null)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(
+                    onClick = { onSave(url, token) },
+                    modifier = Modifier.weight(1f).heightIn(min = MIN_TOUCH),
+                ) {
+                    Text("Save Companion")
+                }
+                if (hasToken || !savedUrl.isNullOrBlank()) {
+                    TextButton(onClick = onClear, modifier = Modifier.heightIn(min = MIN_TOUCH)) {
+                        Text("Clear", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -441,7 +642,7 @@ private fun TelemetryPreviewCard(telemetry: CachedPrinterTelemetry) {
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 "${telemetry.printerName} • ${telemetry.gcodeState}",
                 style = MaterialTheme.typography.labelMedium,
@@ -457,6 +658,25 @@ private fun TelemetryPreviewCard(telemetry: CachedPrinterTelemetry) {
                     ),
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (telemetry.hmsAlerts.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                telemetry.hmsAlerts.forEach { alert ->
+                    val (bg, fg) = hmsColorsForSeverity(alert.severity)
+                    Surface(color = bg, shape = MaterialTheme.shapes.extraSmall, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(6.dp)) {
+                            Text(
+                                text = "${alert.severity.name}: ${alert.title} (${alert.attrHex}-${alert.codeHex})",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = fg,
+                            )
+                            if (alert.actionHint.isNotBlank()) {
+                                Text(alert.actionHint, style = MaterialTheme.typography.labelSmall, color = fg)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

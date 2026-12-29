@@ -65,6 +65,15 @@ data class SavedPrinterProfile(
 }
 
 /**
+ * Persisted HTTPS CAD companion server endpoint and bearer token stored inside
+ * [TinkCredentialVault]. Redacts [bearerToken] in [toString].
+ */
+@Serializable
+data class SavedCompanionConfig(val serverUrl: String, val bearerToken: String) {
+    override fun toString(): String = "SavedCompanionConfig(serverUrl=$serverUrl, bearerToken=<redacted>)"
+}
+
+/**
  * Minimal key-value backing store abstraction enabling pure-JVM unit testing of
  * [TinkCredentialVault] with real Google Tink AEAD primitives.
  */
@@ -141,42 +150,105 @@ class TinkCredentialVault(
      * fails, resets the vault once and retries with a freshly initialized keyset.
      */
     fun savePrinterProfile(profile: SavedPrinterProfile) {
-        synchronized(lock) {
-            val plaintextBytes = json.encodeToString(profile).toByteArray(StandardCharsets.UTF_8)
-            val encryptedBase64 =
-                try {
-                    encryptToBase64(acquireAeadLocked(), plaintextBytes)
-                } catch (firstError: GeneralSecurityException) {
-                    logger("Credential vault reset during save after ${firstError.javaClass.simpleName}.")
-                    resetVaultLocked(KEYSTORE_RESET_NOTICE)
-                    encryptAfterResetOrThrow(plaintextBytes)
-                } catch (firstError: IllegalArgumentException) {
-                    logger("Credential vault reset during save after ${firstError.javaClass.simpleName}.")
-                    resetVaultLocked(KEYSTORE_RESET_NOTICE)
-                    encryptAfterResetOrThrow(plaintextBytes)
-                } catch (firstError: IOException) {
-                    logger("Credential vault reset during save after ${firstError.javaClass.simpleName}.")
-                    resetVaultLocked(KEYSTORE_RESET_NOTICE)
-                    encryptAfterResetOrThrow(plaintextBytes)
-                }
-            store.putString(PROFILE_CIPHERTEXT_KEY, encryptedBase64)
-        }
+        saveEncryptedPayload(
+            storageKey = PROFILE_CIPHERTEXT_KEY,
+            plaintextBytes = json.encodeToString(profile).toByteArray(StandardCharsets.UTF_8),
+            aadBytes = PROFILE_AAD_BYTES,
+        )
     }
 
     /**
      * Decrypts and returns the saved printer profile, or `null` if none is stored or if recovery
      * reset was required due to Keystore invalidation or data corruption.
      */
-    fun loadPrinterProfile(): SavedPrinterProfile? = synchronized(lock) {
-        val encoded = store.getString(PROFILE_CIPHERTEXT_KEY)
+    fun loadPrinterProfile(): SavedPrinterProfile? = loadEncryptedPayload(
+        storageKey = PROFILE_CIPHERTEXT_KEY,
+        aadBytes = PROFILE_AAD_BYTES,
+    ) { payload -> json.decodeFromString<SavedPrinterProfile>(payload) }
+
+    /**
+     * Lightweight existence check that does not invoke Android Keystore decryption.
+     */
+    fun hasSavedPrinterProfile(): Boolean = synchronized(lock) {
+        !store.getString(PROFILE_CIPHERTEXT_KEY).isNullOrBlank()
+    }
+
+    /**
+     * Deletes the saved printer profile ciphertext while keeping the healthy Tink keyset intact.
+     */
+    fun clearPrinterProfile() {
+        synchronized(lock) {
+            store.remove(PROFILE_CIPHERTEXT_KEY)
+        }
+    }
+
+    /**
+     * Encrypts and persists [config] with schema-bound companion AAD.
+     */
+    fun saveCompanionConfig(config: SavedCompanionConfig) {
+        saveEncryptedPayload(
+            storageKey = COMPANION_CIPHERTEXT_KEY,
+            plaintextBytes = json.encodeToString(config).toByteArray(StandardCharsets.UTF_8),
+            aadBytes = COMPANION_AAD_BYTES,
+        )
+    }
+
+    /**
+     * Decrypts and returns the saved CAD companion config, or `null` if absent or reset on error.
+     */
+    fun loadCompanionConfig(): SavedCompanionConfig? = loadEncryptedPayload(
+        storageKey = COMPANION_CIPHERTEXT_KEY,
+        aadBytes = COMPANION_AAD_BYTES,
+    ) { payload -> json.decodeFromString<SavedCompanionConfig>(payload) }
+
+    /**
+     * Lightweight existence check for a saved companion configuration without touching Keystore.
+     */
+    fun hasSavedCompanionConfig(): Boolean = synchronized(lock) {
+        !store.getString(COMPANION_CIPHERTEXT_KEY).isNullOrBlank()
+    }
+
+    /**
+     * Deletes the saved CAD companion configuration while keeping the Tink keyset and printer profile intact.
+     */
+    fun clearCompanionConfig() {
+        synchronized(lock) {
+            store.remove(COMPANION_CIPHERTEXT_KEY)
+        }
+    }
+
+    private fun saveEncryptedPayload(storageKey: String, plaintextBytes: ByteArray, aadBytes: ByteArray) {
+        synchronized(lock) {
+            val encryptedBase64 =
+                try {
+                    encryptToBase64(acquireAeadLocked(), plaintextBytes, aadBytes)
+                } catch (firstError: GeneralSecurityException) {
+                    logger("Credential vault reset during save after ${firstError.javaClass.simpleName}.")
+                    resetVaultLocked(KEYSTORE_RESET_NOTICE)
+                    encryptAfterResetOrThrow(plaintextBytes, aadBytes)
+                } catch (firstError: IllegalArgumentException) {
+                    logger("Credential vault reset during save after ${firstError.javaClass.simpleName}.")
+                    resetVaultLocked(KEYSTORE_RESET_NOTICE)
+                    encryptAfterResetOrThrow(plaintextBytes, aadBytes)
+                } catch (firstError: IOException) {
+                    logger("Credential vault reset during save after ${firstError.javaClass.simpleName}.")
+                    resetVaultLocked(KEYSTORE_RESET_NOTICE)
+                    encryptAfterResetOrThrow(plaintextBytes, aadBytes)
+                }
+            store.putString(storageKey, encryptedBase64)
+        }
+    }
+
+    private fun <T> loadEncryptedPayload(storageKey: String, aadBytes: ByteArray, decode: (String) -> T): T? = synchronized(lock) {
+        val encoded = store.getString(storageKey)
         if (encoded.isNullOrBlank()) {
             return@synchronized null
         }
         try {
             val ciphertextBytes = Base64.getDecoder().decode(encoded)
-            val plaintextBytes = acquireAeadLocked().decrypt(ciphertextBytes, PROFILE_AAD_BYTES)
+            val plaintextBytes = acquireAeadLocked().decrypt(ciphertextBytes, aadBytes)
             val payload = String(plaintextBytes, StandardCharsets.UTF_8)
-            json.decodeFromString<SavedPrinterProfile>(payload)
+            decode(payload)
         } catch (error: GeneralSecurityException) {
             logger("Credential vault reset during load after ${error.javaClass.simpleName}.")
             resetVaultLocked(CORRUPTED_VAULT_NOTICE)
@@ -196,33 +268,17 @@ class TinkCredentialVault(
         }
     }
 
-    /**
-     * Lightweight existence check that does not invoke Android Keystore decryption.
-     */
-    fun hasSavedPrinterProfile(): Boolean = synchronized(lock) {
-        !store.getString(PROFILE_CIPHERTEXT_KEY).isNullOrBlank()
-    }
-
-    /**
-     * Deletes the saved printer profile ciphertext while keeping the healthy Tink keyset intact.
-     */
-    fun clearPrinterProfile() {
-        synchronized(lock) {
-            store.remove(PROFILE_CIPHERTEXT_KEY)
-        }
-    }
-
     private fun acquireAeadLocked(): Aead = cachedAead ?: aeadProvider().also { freshAead ->
         cachedAead = freshAead
     }
 
-    private fun encryptToBase64(aead: Aead, plaintextBytes: ByteArray): String {
-        val ciphertextBytes = aead.encrypt(plaintextBytes, PROFILE_AAD_BYTES)
+    private fun encryptToBase64(aead: Aead, plaintextBytes: ByteArray, aadBytes: ByteArray): String {
+        val ciphertextBytes = aead.encrypt(plaintextBytes, aadBytes)
         return Base64.getEncoder().encodeToString(ciphertextBytes)
     }
 
-    private fun encryptAfterResetOrThrow(plaintextBytes: ByteArray): String = try {
-        encryptToBase64(acquireAeadLocked(), plaintextBytes)
+    private fun encryptAfterResetOrThrow(plaintextBytes: ByteArray, aadBytes: ByteArray): String = try {
+        encryptToBase64(acquireAeadLocked(), plaintextBytes, aadBytes)
     } catch (retryError: GeneralSecurityException) {
         throw IllegalStateException(
             "Unable to re-initialize printer credential vault (${retryError.javaClass.simpleName}).",
@@ -255,6 +311,8 @@ class TinkCredentialVault(
         const val MASTER_KEY_URI: String = "android-keystore://$MASTER_KEY_ALIAS"
         const val PROFILE_CIPHERTEXT_KEY: String = "saved_printer_profile_v1"
         const val VAULT_AAD_CONTEXT: String = "foldslice:printer_vault:v1:saved_printer_profile"
+        const val COMPANION_CIPHERTEXT_KEY: String = "saved_companion_config_v1"
+        const val COMPANION_AAD_CONTEXT: String = "foldslice:printer_vault:v1:saved_companion_config"
 
         private const val LOG_TAG: String = "TinkCredentialVault"
         private const val ANDROID_KEYSTORE_PROVIDER: String = "AndroidKeyStore"
@@ -268,6 +326,7 @@ class TinkCredentialVault(
                 "Please re-enter your printer LAN details."
 
         internal val PROFILE_AAD_BYTES: ByteArray = VAULT_AAD_CONTEXT.toByteArray(StandardCharsets.UTF_8)
+        internal val COMPANION_AAD_BYTES: ByteArray = COMPANION_AAD_CONTEXT.toByteArray(StandardCharsets.UTF_8)
 
         /**
          * Creates an Android Keystore-backed [TinkCredentialVault] using Google Tink `AES256_GCM`.

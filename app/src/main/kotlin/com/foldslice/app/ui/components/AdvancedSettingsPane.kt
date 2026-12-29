@@ -2,6 +2,7 @@ package com.foldslice.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
@@ -109,6 +111,9 @@ private object AdvSpecs {
     val PRESSURE_ADVANCE = DoubleSpec(0.0, 0.25, 0.005, "K", 3)
     val PRIME_TOWER_WIDTH = DoubleSpec(10.0, 80.0, 5.0, "mm", 0)
     val FLUSH_MULTIPLIER = DoubleSpec(0.2, 3.0, 0.1, "×", 1)
+    val SCARF_SEAM_LENGTH = DoubleSpec(0.0, 50.0, 1.0, "mm", 1)
+    val BRIDGE_FLOW = DoubleSpec(0.5, 1.5, 0.05, "×", 2)
+    val BRIDGE_SPEED = DoubleSpec(5.0, 200.0, 5.0, "mm/s", 0)
 }
 
 private class SettingRowFilter(val query: String, val modifiedOnly: Boolean, val modifiedKeys: Set<SettingKey>) {
@@ -150,6 +155,8 @@ fun AdvancedSettingsPane(
     onLoadSavedOrcaProfile: (SavedOrcaProfile) -> Unit,
     onDeleteSavedOrcaProfile: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onSetSlotPaOverride: (slot1Based: Int, paK: Double?) -> Unit = { _, _ -> },
+    onSyncAmsFromPrinter: () -> Unit = {},
 ) {
     val modified = state.modifiedKeys
     val filter = SettingRowFilter(state.advancedSearchQuery, state.showModifiedOnly, modified)
@@ -164,7 +171,7 @@ fun AdvancedSettingsPane(
             value = state.advancedSearchQuery,
             onValueChange = onSearchQueryChange,
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            placeholder = { Text("Search settings (e.g. chamber, speed)") },
+            placeholder = { Text("Search settings (e.g. chamber, scarf, bridge)") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -213,6 +220,8 @@ fun AdvancedSettingsPane(
             onUpdateAmsSlotUnitType = onUpdateAmsSlotUnitType,
             onUpdateAmsSlotHotend = onUpdateAmsSlotHotend,
             onAssignFilamentToSlot = onAssignFilamentToSlot,
+            onSetSlotPaOverride = onSetSlotPaOverride,
+            onSyncAmsFromPrinter = onSyncAmsFromPrinter,
         )
         ProfilesAndGcodeAccordion(
             expanded = autoExpandAll || AdvancedSection.PROFILES_GCODE in state.expandedSections,
@@ -292,9 +301,12 @@ private fun QualityAccordion(expanded: Boolean, config: SlicerConfig, cb: AdvCal
             SettingKey.TOP_SURFACE_LINE_WIDTH_MM,
             SettingKey.SPARSE_INFILL_LINE_WIDTH_MM,
             SettingKey.SEAM_POSITION,
+            SettingKey.SCARF_SEAM_LENGTH_MM,
             SettingKey.ELEPHANT_FOOT_COMP_MM,
+            SettingKey.GAP_FILL_ENABLED,
+            SettingKey.ARACHNE_THIN_WALLS_ENABLED,
         )
-    if (!cb.filter.shouldShowSection(keys)) return
+    if (!cb.filter.shouldShowSection(keys, "scarf seam gap fill arachne thin wall")) return
     AccordionCard(AdvancedSection.QUALITY.title, expanded, onToggle, keys.count { it in cb.filter.modifiedKeys }) {
         MaybeDoubleRow(SettingKey.LAYER_HEIGHT_MM, config.layerHeightMm, AdvSpecs.LAYER_HEIGHT, cb) { v ->
             cb.onUpdateConfig { it.copy(layerHeightMm = v) }
@@ -317,13 +329,26 @@ private fun QualityAccordion(expanded: Boolean, config: SlicerConfig, cb: AdvCal
         MaybeDoubleRow(SettingKey.SPARSE_INFILL_LINE_WIDTH_MM, config.sparseInfillLineWidthMm, AdvSpecs.LINE_WIDTH, cb) { v ->
             cb.onUpdateConfig { it.copy(sparseInfillLineWidthMm = v) }
         }
-        if (cb.filter.matches(SettingKey.SEAM_POSITION)) {
+        if (cb.filter.matches(SettingKey.SEAM_POSITION, "scarf seam")) {
             EnumChipsRow(SettingKey.SEAM_POSITION, SeamPosition.entries, config.seamPosition, { it.displayName }, cb) { v ->
                 cb.onUpdateConfig { it.copy(seamPosition = v) }
             }
         }
+        MaybeDoubleRow(SettingKey.SCARF_SEAM_LENGTH_MM, config.scarfSeamLengthMm, AdvSpecs.SCARF_SEAM_LENGTH, cb) { v ->
+            cb.onUpdateConfig { it.copy(scarfSeamLengthMm = v) }
+        }
         MaybeDoubleRow(SettingKey.ELEPHANT_FOOT_COMP_MM, config.elephantFootCompMm, AdvSpecs.ELEPHANT_FOOT, cb) { v ->
             cb.onUpdateConfig { it.copy(elephantFootCompMm = v) }
+        }
+        if (cb.filter.matches(SettingKey.GAP_FILL_ENABLED, "gap fill")) {
+            SwitchSettingRow(SettingKey.GAP_FILL_ENABLED, config.gapFillEnabled, cb) { v ->
+                cb.onUpdateConfig { it.copy(gapFillEnabled = v) }
+            }
+        }
+        if (cb.filter.matches(SettingKey.ARACHNE_THIN_WALLS_ENABLED, "arachne thin walls")) {
+            SwitchSettingRow(SettingKey.ARACHNE_THIN_WALLS_ENABLED, config.arachneThinWallsEnabled, cb) { v ->
+                cb.onUpdateConfig { it.copy(arachneThinWallsEnabled = v) }
+            }
         }
     }
 }
@@ -374,14 +399,17 @@ private fun SpeedAccordion(expanded: Boolean, config: SlicerConfig, cb: AdvCallb
             SettingKey.INNER_WALL_SPEED_MM_PER_S,
             SettingKey.SPARSE_INFILL_SPEED_MM_PER_S,
             SettingKey.TOP_SURFACE_SPEED_MM_PER_S,
+            SettingKey.BRIDGE_FLOW_RATIO,
+            SettingKey.BRIDGE_SPEED_MM_PER_S,
             SettingKey.SUPPORT_SPEED_MM_PER_S,
             SettingKey.TRAVEL_SPEED_MM_PER_S,
             SettingKey.FIRST_LAYER_SPEED_MM_PER_S,
+            SettingKey.OVERHANG_SLOWDOWN_ENABLED,
             SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S,
             SettingKey.DEFAULT_ACCELERATION_MM_PER_S2,
             SettingKey.OUTER_WALL_ACCELERATION_MM_PER_S2,
         )
-    if (!cb.filter.shouldShowSection(keys)) return
+    if (!cb.filter.shouldShowSection(keys, "overhang bridge slow down flow speed")) return
     AccordionCard(AdvancedSection.SPEED_FLOW.title, expanded, onToggle, keys.count { it in cb.filter.modifiedKeys }) {
         MaybeDoubleRow(SettingKey.OUTER_WALL_SPEED_MM_PER_S, config.outerWallSpeedMmPerS, AdvSpecs.PRINT_SPEED, cb) { v ->
             cb.onUpdateConfig { it.copy(outerWallSpeedMmPerS = v) }
@@ -395,6 +423,12 @@ private fun SpeedAccordion(expanded: Boolean, config: SlicerConfig, cb: AdvCallb
         MaybeDoubleRow(SettingKey.TOP_SURFACE_SPEED_MM_PER_S, config.topSurfaceSpeedMmPerS, AdvSpecs.SURFACE_SPEED, cb) { v ->
             cb.onUpdateConfig { it.copy(topSurfaceSpeedMmPerS = v) }
         }
+        MaybeDoubleRow(SettingKey.BRIDGE_FLOW_RATIO, config.bridgeFlowRatio, AdvSpecs.BRIDGE_FLOW, cb) { v ->
+            cb.onUpdateConfig { it.copy(bridgeFlowRatio = v) }
+        }
+        MaybeDoubleRow(SettingKey.BRIDGE_SPEED_MM_PER_S, config.bridgeSpeedMmPerS, AdvSpecs.BRIDGE_SPEED, cb) { v ->
+            cb.onUpdateConfig { it.copy(bridgeSpeedMmPerS = v) }
+        }
         MaybeDoubleRow(SettingKey.SUPPORT_SPEED_MM_PER_S, config.supportSpeedMmPerS, AdvSpecs.SURFACE_SPEED, cb) { v ->
             cb.onUpdateConfig { it.copy(supportSpeedMmPerS = v) }
         }
@@ -403,6 +437,11 @@ private fun SpeedAccordion(expanded: Boolean, config: SlicerConfig, cb: AdvCallb
         }
         MaybeDoubleRow(SettingKey.FIRST_LAYER_SPEED_MM_PER_S, config.firstLayerSpeedMmPerS, AdvSpecs.FIRST_LAYER_SPEED, cb) { v ->
             cb.onUpdateConfig { it.copy(firstLayerSpeedMmPerS = v) }
+        }
+        if (cb.filter.matches(SettingKey.OVERHANG_SLOWDOWN_ENABLED, "overhang slow down")) {
+            SwitchSettingRow(SettingKey.OVERHANG_SLOWDOWN_ENABLED, config.overhangSlowdownEnabled, cb) { v ->
+                cb.onUpdateConfig { it.copy(overhangSlowdownEnabled = v) }
+            }
         }
         MaybeDoubleRow(SettingKey.MAX_VOLUMETRIC_FLOW_MM3_PER_S, config.maxVolumetricFlowMm3PerS, AdvSpecs.VOLUMETRIC_FLOW, cb) { v ->
             cb.onUpdateConfig { it.copy(maxVolumetricFlowMm3PerS = v) }
@@ -481,6 +520,7 @@ private fun ThermalAccordion(expanded: Boolean, state: FoldSliceUiState, cb: Adv
     val chamberSpec = IntSpec(0, if (printer.hasActiveChamber) printer.maxChamberTempC else 0, 5, "°C")
     val keys =
         listOf(
+            SettingKey.NOZZLE_IS_HARDENED,
             SettingKey.NOZZLE_TEMP_FIRST_LAYER_C,
             SettingKey.NOZZLE_TEMP_OTHER_LAYERS_C,
             SettingKey.BED_TEMP_FIRST_LAYER_C,
@@ -491,12 +531,18 @@ private fun ThermalAccordion(expanded: Boolean, state: FoldSliceUiState, cb: Adv
             SettingKey.Z_HOP_MM,
             SettingKey.FAN_MIN_PERCENT,
             SettingKey.FAN_MAX_PERCENT,
+            SettingKey.BRIDGE_FAN_PERCENT,
             SettingKey.AUX_FAN_PERCENT,
             SettingKey.EXHAUST_FAN_PERCENT,
             SettingKey.PRESSURE_ADVANCE_K,
         )
-    if (!cb.filter.shouldShowSection(keys)) return
+    if (!cb.filter.shouldShowSection(keys, "hardened steel abrasive bridge fan cooling chamber")) return
     AccordionCard(AdvancedSection.THERMAL.title, expanded, onToggle, keys.count { it in cb.filter.modifiedKeys }) {
+        if (cb.filter.matches(SettingKey.NOZZLE_IS_HARDENED, "hardened steel abrasive cf")) {
+            SwitchSettingRow(SettingKey.NOZZLE_IS_HARDENED, config.nozzleIsHardened, cb) { v ->
+                cb.onUpdateConfig { it.copy(nozzleIsHardened = v) }
+            }
+        }
         MaybeIntRow(SettingKey.NOZZLE_TEMP_FIRST_LAYER_C, config.nozzleTempFirstLayerC, nozzleSpec, cb) { v ->
             cb.onUpdateConfig { it.copy(nozzleTempFirstLayerC = v) }
         }
@@ -540,6 +586,9 @@ private fun ThermalAccordion(expanded: Boolean, state: FoldSliceUiState, cb: Adv
         MaybeIntRow(SettingKey.FAN_MAX_PERCENT, config.fanMaxPercent, AdvSpecs.FAN_PERCENT, cb) { v ->
             cb.onUpdateConfig { it.copy(fanMaxPercent = v) }
         }
+        MaybeIntRow(SettingKey.BRIDGE_FAN_PERCENT, config.bridgeFanPercent, AdvSpecs.FAN_PERCENT, cb) { v ->
+            cb.onUpdateConfig { it.copy(bridgeFanPercent = v) }
+        }
         MaybeIntRow(SettingKey.AUX_FAN_PERCENT, config.auxFanPercent, AdvSpecs.FAN_PERCENT, cb) { v ->
             cb.onUpdateConfig { it.copy(auxFanPercent = v) }
         }
@@ -563,12 +612,15 @@ private fun MultiMaterialAccordion(
     onUpdateAmsSlotUnitType: (Int, AmsUnitType) -> Unit,
     onUpdateAmsSlotHotend: (Int, Int) -> Unit,
     onAssignFilamentToSlot: (Int, String) -> Unit,
+    onSetSlotPaOverride: (Int, Double?) -> Unit,
+    onSyncAmsFromPrinter: () -> Unit,
 ) {
     val keys = listOf(SettingKey.PRIME_TOWER_ENABLED, SettingKey.PRIME_TOWER_WIDTH_MM, SettingKey.FLUSH_VOLUME_MULTIPLIER)
-    if (!callbacks.filter.shouldShowSection(keys, "ams hotend vortek slot")) return
+    if (!callbacks.filter.shouldShowSection(keys, "ams hotend vortek slot pressure advance pa")) return
 
     val config = state.activeConfig
     val printer = state.activePrinter
+    val hasTelemetryTrays = !state.lastTelemetry?.amsTrays.isNullOrEmpty()
     AccordionCard(AdvancedSection.MULTI_MATERIAL.title, expanded, onToggle, keys.count { it in callbacks.filter.modifiedKeys }) {
         if (printer.isDualNozzle) {
             Text("Hotend Mode", style = MaterialTheme.typography.labelMedium)
@@ -597,14 +649,37 @@ private fun MultiMaterialAccordion(
 
         if (!callbacks.filter.modifiedOnly) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Text("AMS Slots & Hotend Mapping", style = MaterialTheme.typography.labelMedium)
+            if (hasTelemetryTrays) {
+                OutlinedButton(
+                    onClick = onSyncAmsFromPrinter,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Sync AMS from Printer")
+                }
+            }
+            Text("AMS Slots, Hotend & Pressure Advance", style = MaterialTheme.typography.labelMedium)
             config.amsSlots.forEach { slot ->
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        "Slot ${slot.slot1Based} • ${slot.resolvedFilament().displayName}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier =
+                            Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(com.foldslice.app.ui.theme.parseHexColor(slot.resolvedColorHex()))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                        )
+                        Text(
+                            "Slot ${slot.slot1Based} • ${slot.resolvedFilament().displayName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         AmsUnitType.entries.forEach { unit ->
                             FilterChip(
@@ -629,17 +704,100 @@ private fun MultiMaterialAccordion(
                             )
                         }
                     }
+                    SlotPressureAdvanceOverrideRow(
+                        slot1Based = slot.slot1Based,
+                        overrideK = slot.pressureAdvanceOverrideK,
+                        onUpdateOverride = onSetSlotPaOverride,
+                    )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         BuiltInFilaments.ALL.forEach { fil ->
                             FilterChip(
                                 selected = slot.filamentPresetId == fil.id,
                                 onClick = { onAssignFilamentToSlot(slot.slot1Based, fil.id) },
                                 label = { Text(fil.materialFamily) },
+                                leadingIcon = {
+                                    Box(
+                                        modifier =
+                                        Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(com.foldslice.app.ui.theme.parseHexColor(fil.colorHex))
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                                    )
+                                },
                                 modifier = Modifier.heightIn(min = MIN_TOUCH),
                             )
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlotPressureAdvanceOverrideRow(slot1Based: Int, overrideK: Double?, onUpdateOverride: (Int, Double?) -> Unit) {
+    val focusManager = LocalFocusManager.current
+    val formatted = overrideK?.let { String.format(Locale.US, "%.3f", it) }.orEmpty()
+    var isFocused by remember { mutableStateOf(false) }
+    var draft by remember(slot1Based) { mutableStateOf(formatted) }
+    LaunchedEffect(formatted, isFocused) {
+        if (!isFocused) {
+            draft = formatted
+        }
+    }
+
+    fun commitDraft() {
+        val trimmed = draft.trim()
+        if (trimmed.isEmpty()) {
+            onUpdateOverride(slot1Based, null)
+            return
+        }
+        val parsed = trimmed.toDoubleOrNull()?.takeIf { it.isFinite() }?.coerceIn(0.0, 0.5)
+        if (parsed != null) {
+            draft = String.format(Locale.US, "%.3f", parsed)
+            onUpdateOverride(slot1Based, parsed)
+        } else {
+            draft = formatted
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "PA Override (K)",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedTextField(
+            value = draft,
+            onValueChange = { draft = it },
+            placeholder = { Text("Auto") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            keyboardActions =
+            KeyboardActions(
+                onDone = {
+                    commitDraft()
+                    focusManager.clearFocus()
+                },
+            ),
+            modifier =
+            Modifier.width(INPUT_WIDTH).onFocusChanged { focusState ->
+                if (isFocused && !focusState.isFocused) {
+                    commitDraft()
+                }
+                isFocused = focusState.isFocused
+            },
+        )
+        if (overrideK != null) {
+            ResetIconButton("Slot $slot1Based PA override") {
+                focusManager.clearFocus()
+                onUpdateOverride(slot1Based, null)
             }
         }
     }

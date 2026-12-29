@@ -4,7 +4,10 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.foldslice.bambu3mf.profile.OrcaProfileType
+import com.foldslice.bambulan.model.AmsTrayStatus
+import com.foldslice.bambulan.model.BambuHmsAlert
 import com.foldslice.bambulan.model.BambuPrinterTelemetry
+import com.foldslice.bambulan.model.HmsSeverity
 import com.foldslice.slicercore.model.PrintSummary
 import com.foldslice.slicercore.model.SlicerConfig
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -190,6 +193,63 @@ class FoldSlicePreferencesRepositoryTest {
         assertNull(state.lastPrinterTelemetry)
         assertNotNull(warnings.firstOrNull())
         assertEquals(4, warnings.size)
+    }
+
+    @Test
+    fun persistsHmsAlertsChamberLightAndReadsLegacyTelemetryJson() = runTest {
+        val alert =
+            BambuHmsAlert(
+                attrHex = "0300-1000",
+                codeHex = "0001-0002",
+                severity = HmsSeverity.WARNING,
+                title = "Extruder warning",
+                actionHint = "Check filament path.",
+            )
+        val tray = AmsTrayStatus(amsIndex = 0, trayIndex = 0, filamentType = "PETG", colorHex = "#1E88E5FF", remainPercent = 75)
+        val repo = createRepository(this)
+        val cached =
+            CachedPrinterTelemetry.fromTelemetry(
+                printerName = "H2C",
+                telemetry =
+                BambuPrinterTelemetry(
+                    gcodeState = "RUNNING",
+                    progressPercent = 12,
+                    currentLayer = 4,
+                    totalLayers = 100,
+                    remainingTimeMinutes = 30,
+                    nozzleTempC = 240.0,
+                    nozzleTargetTempC = 240.0,
+                    bedTempC = 70.0,
+                    bedTargetTempC = 70.0,
+                    chamberTempC = 35.0,
+                    amsTrays = listOf(tray),
+                    subtaskName = "Part.gcode.3mf",
+                    wifiSignalDbm = -50,
+                    updatedAtEpochMs = 1_000L,
+                    hmsAlerts = listOf(alert),
+                    chamberLightOn = true,
+                ),
+            )
+        repo.savePrinterTelemetry(cached)
+        assertEquals(listOf(alert), repo.lastPrinterTelemetry.first()?.hmsAlerts)
+        assertEquals(true, repo.lastPrinterTelemetry.first()?.chamberLightOn)
+        assertEquals(listOf(tray), repo.lastPrinterTelemetry.first()?.amsTrays)
+
+        repo.savePrinterTelemetryError("H2C", "Offline", updatedAtEpochMs = 2_000L)
+        val afterErr = requireNotNull(repo.lastPrinterTelemetry.first())
+        assertEquals(listOf(alert), afterErr.hmsAlerts)
+        assertEquals(true, afterErr.chamberLightOn)
+        assertEquals(listOf(tray), afterErr.amsTrays)
+
+        val legacyJson =
+            """{"gcodeState":"IDLE","progressPercent":0,"currentLayer":0,"totalLayers":0,""" +
+                """"remainingTimeMinutes":0,"nozzleTempC":25.0,"bedTempC":25.0,"chamberTempC":null,""" +
+                """"printerName":"X1C","updatedAtEpochMs":500}"""
+        val decoded = FoldSlicePreferencesCodec.decodeTelemetry(legacyJson) { error("Unexpected warning: $it") }
+        assertNotNull(decoded)
+        assertTrue(decoded!!.hmsAlerts.isEmpty())
+        assertNull(decoded.chamberLightOn)
+        assertTrue(decoded.amsTrays.isEmpty())
     }
 
     private fun createRepository(scope: TestScope): FoldSlicePreferencesRepository {

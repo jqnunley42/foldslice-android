@@ -52,3 +52,8 @@
     public <init>();
     *;
 }
+
+# Sandboxed OpenSCAD WebView JavaScript bridge
+-keepclassmembers class com.foldslice.cadscript.** {
+    @android.webkit.JavascriptInterface <methods>;
+}

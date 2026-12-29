@@ -38,6 +38,8 @@ import com.foldslice.app.data.CachedPrinterTelemetry
 import com.foldslice.app.data.FoldSlicePreferencesRepository
 import com.foldslice.app.data.RecentPlateSummary
 import com.foldslice.app.security.TinkCredentialVault
+import com.foldslice.bambulan.model.BambuHmsAlert
+import com.foldslice.bambulan.model.HmsSeverity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -437,6 +439,12 @@ private fun PrinterStatusCard(telemetry: CachedPrinterTelemetry?) {
             maxLines = 1,
         )
 
+        val topHmsAlert = telemetry.hmsAlerts.firstOrNull()
+        if (topHmsAlert != null) {
+            Spacer(modifier = GlanceModifier.height(4.dp))
+            HmsAlertGlanceRow(alert = topHmsAlert, extraCount = (telemetry.hmsAlerts.size - 1).coerceAtLeast(0))
+        }
+
         val errorMessage = telemetry.lastErrorMessage
         if (!errorMessage.isNullOrBlank()) {
             Text(
@@ -450,5 +458,45 @@ private fun PrinterStatusCard(telemetry: CachedPrinterTelemetry?) {
                 maxLines = 1,
             )
         }
+    }
+}
+
+@Composable
+private fun HmsAlertGlanceRow(alert: BambuHmsAlert, extraCount: Int) {
+    val isCritical = alert.severity == HmsSeverity.FATAL || alert.severity == HmsSeverity.SERIOUS
+    val bgColor = if (isCritical) GlanceTheme.colors.errorContainer else GlanceTheme.colors.surfaceVariant
+    val fgColor = if (isCritical) GlanceTheme.colors.onErrorContainer else GlanceTheme.colors.onSurfaceVariant
+    val suffix = if (extraCount > 0) " (+$extraCount)" else ""
+    Row(
+        modifier =
+        GlanceModifier
+            .fillMaxWidth()
+            .background(bgColor)
+            .cornerRadius(6.dp)
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = alert.severity.name,
+            style =
+            TextStyle(
+                color = fgColor,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            maxLines = 1,
+        )
+        Spacer(modifier = GlanceModifier.width(4.dp))
+        Text(
+            text = "${alert.title}$suffix",
+            modifier = GlanceModifier.defaultWeight(),
+            style =
+            TextStyle(
+                color = fgColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            maxLines = 1,
+        )
     }
 }

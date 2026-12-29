@@ -94,7 +94,9 @@ android {
 
     lint {
         abortOnError = true
+        warningsAsErrors = true
         checkReleaseBuilds = true
+        disable += setOf("GradleDependency", "AndroidGradlePluginVersion")
     }
 
     sourceSets {
@@ -162,6 +164,7 @@ dependencies {
     implementation(project(":bambu-3mf"))
     implementation(project(":bambu-lan"))
     implementation(project(":viewport-3d"))
+    implementation(project(":cad-script"))
 
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)

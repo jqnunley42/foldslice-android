@@ -4,7 +4,6 @@ import com.foldslice.app.data.SavedOrcaProfile
 import com.foldslice.bambu3mf.profile.ProfileImportException
 import com.foldslice.slicercore.model.AmsUnitType
 import com.foldslice.slicercore.model.BuiltInFilaments
-import com.foldslice.slicercore.model.BuiltInPrinters
 import com.foldslice.slicercore.model.HotendMode
 import com.foldslice.slicercore.model.PlateType
 import com.foldslice.slicercore.model.SettingKey
@@ -16,14 +15,28 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
 
+private const val AMS_TRAYS_PER_UNIT = 4
+private const val MIN_BRIDGE_FLOW = 0.5
+private const val MAX_BRIDGE_FLOW = 1.5
+private const val MIN_BRIDGE_SPEED = 5.0
+private const val MAX_BRIDGE_SPEED = 200.0
+private const val MIN_FAN_PERCENT = 0
+private const val MAX_FAN_PERCENT = 100
+private const val MIN_SCARF_LENGTH_MM = 0.0
+private const val MAX_SCARF_LENGTH_MM = 50.0
+private const val MIN_PA_K = 0.0
+private const val MAX_PA_K = 0.5
+
 class FoldSliceConfigController(
     private val uiState: MutableStateFlow<FoldSliceUiState>,
     private val scope: CoroutineScope,
     private val deps: FoldSliceDependencies,
     private val emitEvent: suspend (FoldSliceUiEvent) -> Unit,
+    private val onActiveSliceInvalidated: () -> Unit = {},
+    private val onConfigPersisted: () -> Unit = {},
 ) {
     fun selectPrinter(printerId: String) {
-        val printer = BuiltInPrinters.byId(printerId) ?: return
+        val printer = com.foldslice.slicercore.model.BuiltInPrinters.byId(printerId) ?: return
         applyPresetUpdate { current -> FoldSliceDomainHelpers.applyPrinterSelection(current, printer) }
     }
 
@@ -92,16 +105,102 @@ class FoldSliceConfigController(
             current.copy(
                 amsSlots =
                 current.amsSlots.map { slot ->
-                    if (slot.slot1Based ==
-                        slot1Based
-                    ) {
-                        slot.copy(assignedHotendIndex = clamped)
-                    } else {
-                        slot
-                    }
+                    if (slot.slot1Based == slot1Based) slot.copy(assignedHotendIndex = clamped) else slot
                 },
             )
         }
+    }
+
+    fun setNozzleIsHardened(hardened: Boolean) {
+        updateConfig { current -> current.copy(nozzleIsHardened = hardened) }
+    }
+
+    fun setSlotPressureAdvanceOverride(slot1Based: Int, paK: Double?) {
+        val sanitized = paK?.takeIf { it.isFinite() }?.coerceIn(MIN_PA_K, MAX_PA_K)
+        updateConfig { current ->
+            current.copy(
+                amsSlots =
+                current.amsSlots.map { slot ->
+                    if (slot.slot1Based == slot1Based) slot.copy(pressureAdvanceOverrideK = sanitized) else slot
+                },
+            )
+        }
+    }
+
+    fun setOverhangSlowdownEnabled(enabled: Boolean) {
+        updateConfig { current -> current.copy(overhangSlowdownEnabled = enabled) }
+    }
+
+    fun setBridgeFlowRatio(ratio: Double) {
+        if (!ratio.isFinite()) return
+        updateConfig { current -> current.copy(bridgeFlowRatio = ratio.coerceIn(MIN_BRIDGE_FLOW, MAX_BRIDGE_FLOW)) }
+    }
+
+    fun setBridgeSpeedMmPerS(speedMmPerS: Double) {
+        if (!speedMmPerS.isFinite()) return
+        updateConfig { current -> current.copy(bridgeSpeedMmPerS = speedMmPerS.coerceIn(MIN_BRIDGE_SPEED, MAX_BRIDGE_SPEED)) }
+    }
+
+    fun setBridgeFanPercent(percent: Int) {
+        updateConfig { current -> current.copy(bridgeFanPercent = percent.coerceIn(MIN_FAN_PERCENT, MAX_FAN_PERCENT)) }
+    }
+
+    fun setScarfSeamLengthMm(lengthMm: Double) {
+        if (!lengthMm.isFinite()) return
+        updateConfig { current -> current.copy(scarfSeamLengthMm = lengthMm.coerceIn(MIN_SCARF_LENGTH_MM, MAX_SCARF_LENGTH_MM)) }
+    }
+
+    fun setGapFillEnabled(enabled: Boolean) {
+        updateConfig { current -> current.copy(gapFillEnabled = enabled) }
+    }
+
+    fun setArachneThinWallsEnabled(enabled: Boolean) {
+        updateConfig { current -> current.copy(arachneThinWallsEnabled = enabled) }
+    }
+
+    /**
+     * Maps the most recent printer telemetry AMS trays into [SlicerConfig.amsSlots] and surfaces
+     * any unmatched materials as a clear user notice.
+     */
+    fun syncAmsFromPrinter() {
+        val trays = uiState.value.lastTelemetry?.amsTrays.orEmpty()
+        if (trays.isEmpty()) {
+            uiState.update { it.copy(snackbarMessage = "No AMS tray data available yet. Refresh printer status first.") }
+            return
+        }
+        val current = uiState.value.activeConfig
+        val unmatched = mutableListOf<String>()
+        var matchedCount = 0
+        val traysBySlot = trays.associateBy { tray -> tray.amsIndex * AMS_TRAYS_PER_UNIT + tray.trayIndex + 1 }
+        val updatedSlots =
+            current.amsSlots.map { slot ->
+                val tray = traysBySlot[slot.slot1Based] ?: return@map slot
+                val preset = FoldSliceDomainHelpers.matchAmsTrayToFilament(tray)
+                if (preset == null) {
+                    val label = tray.filamentType.trim().ifBlank { "Empty" }
+                    unmatched += "Slot ${slot.slot1Based} ($label)"
+                    slot
+                } else {
+                    matchedCount += 1
+                    val colorHex = FoldSliceDomainHelpers.normalizeHexColorOrNull(tray.colorHex)
+                    slot.copy(filamentPresetId = preset.id, customColorHex = colorHex)
+                }
+            }
+        val activeSlot = updatedSlots.firstOrNull { it.slot1Based == current.activeAmsSlot1Based }
+        val withSlots = current.copy(amsSlots = updatedSlots)
+        val updated =
+            if (activeSlot != null) {
+                FoldSliceDomainHelpers.applyFilamentValues(withSlots, activeSlot.resolvedFilament())
+            } else {
+                withSlots
+            }
+        val mismatchNotice = if (unmatched.isNotEmpty()) " Unmatched: ${unmatched.joinToString(", ")}." else ""
+        val message = "Synced $matchedCount AMS slot${if (matchedCount == 1) "" else "s"} from printer.$mismatchNotice"
+        commitConfig(
+            config = FoldSliceDomainHelpers.clampConfigToPrinter(updated),
+            nextBaseline = FoldSliceDomainHelpers.buildBaselineFor(updated),
+            snackbar = message,
+        )
     }
 
     fun selectStrengthPreset(preset: StrengthPreset) {
@@ -154,11 +253,13 @@ class FoldSliceConfigController(
                     rawJson = jsonText,
                     importedAtEpochMs = deps.clockMs(),
                 )
+            onActiveSliceInvalidated()
             uiState.update { state ->
                 state.copy(
                     activeConfig = clamped,
                     baselineConfig = baseline,
                     gcodeValidation = validation,
+                    preSliceWarnings = FoldSliceDomainHelpers.computePreSliceWarnings(state.objects, clamped),
                     slicedPlate = null,
                     showToolpathPreview = false,
                     selectedLayerIndex = 0,
@@ -169,6 +270,7 @@ class FoldSliceConfigController(
                 deps.preferencesStore.saveOrcaProfile(savedEntry)
                 deps.preferencesStore.saveActiveSlicerConfig(clamped)
             }
+            onConfigPersisted()
         } catch (error: ProfileImportException) {
             uiState.update {
                 it.copy(snackbarMessage = error.message ?: "Failed to import OrcaSlicer / Bambu Studio JSON profile.")
@@ -203,11 +305,13 @@ class FoldSliceConfigController(
 
     private fun commitConfig(config: SlicerConfig, nextBaseline: SlicerConfig?, snackbar: String? = null) {
         val validation = FoldSliceDomainHelpers.validateGcode(config)
+        onActiveSliceInvalidated()
         uiState.update { state ->
             state.copy(
                 activeConfig = config,
                 baselineConfig = nextBaseline ?: state.baselineConfig,
                 gcodeValidation = validation,
+                preSliceWarnings = FoldSliceDomainHelpers.computePreSliceWarnings(state.objects, config),
                 slicedPlate = null,
                 showToolpathPreview = false,
                 selectedLayerIndex = 0,
@@ -215,5 +319,6 @@ class FoldSliceConfigController(
             )
         }
         scope.launch { deps.preferencesStore.saveActiveSlicerConfig(config) }
+        onConfigPersisted()
     }
 }

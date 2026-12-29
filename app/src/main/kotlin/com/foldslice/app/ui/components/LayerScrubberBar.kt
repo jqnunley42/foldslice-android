@@ -35,8 +35,16 @@ import kotlin.math.roundToInt
 
 private const val SCRUBBER_ALPHA = 0.90f
 private const val VERTICAL_ROTATION_DEG = -90f
+private const val MAX_DISCRETE_SLIDER_LAYERS = 40
 private val MIN_TOUCH_SIZE = 48.dp
 private val VERTICAL_SLIDER_LENGTH = 200.dp
+
+/**
+ * Computes discrete Slider tick count, suppressing per-layer tick rendering above
+ * [MAX_DISCRETE_SLIDER_LAYERS] layers to avoid Material 3 Canvas jank on tall prints.
+ */
+internal fun computeLayerSliderSteps(layerCount: Int): Int =
+    if (layerCount <= MAX_DISCRETE_SLIDER_LAYERS) (layerCount - 2).coerceAtLeast(0) else 0
 
 /**
  * Right-edge tactile vertical layer scrubber for the unfolded 2-pane studio layout.
@@ -98,7 +106,7 @@ fun VerticalLayerScrubberBar(
                     value = clampedIndex.toFloat(),
                     onValueChange = { value -> onLayerSelected(value.roundToInt().coerceIn(0, maxIndex)) },
                     valueRange = 0f..maxIndex.toFloat().coerceAtLeast(1f),
-                    steps = (maxIndex - 1).coerceAtLeast(0),
+                    steps = computeLayerSliderSteps(layerCount),
                     enabled = maxIndex > 0,
                     modifier =
                     Modifier
@@ -181,6 +189,7 @@ fun HorizontalLayerScrubberBar(
                 value = clampedIndex.toFloat(),
                 onValueChange = { value -> onLayerSelected(value.roundToInt().coerceIn(0, maxIndex)) },
                 valueRange = 0f..maxIndex.toFloat().coerceAtLeast(1f),
+                steps = computeLayerSliderSteps(layerCount),
                 enabled = maxIndex > 0,
                 modifier =
                 Modifier

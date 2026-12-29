@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.foldslice.bambu3mf.profile.OrcaProfileType
+import com.foldslice.bambulan.model.AmsTrayStatus
+import com.foldslice.bambulan.model.BambuHmsAlert
 import com.foldslice.bambulan.model.BambuPrinterTelemetry
 import com.foldslice.slicercore.model.PrintSummary
 import com.foldslice.slicercore.model.SlicerConfig
@@ -105,6 +107,9 @@ data class CachedPrinterTelemetry(
     val printerName: String,
     val updatedAtEpochMs: Long,
     val lastErrorMessage: String? = null,
+    val hmsAlerts: List<BambuHmsAlert> = emptyList(),
+    val chamberLightOn: Boolean? = null,
+    val amsTrays: List<AmsTrayStatus> = emptyList(),
 ) {
     companion object {
         fun fromTelemetry(printerName: String, telemetry: BambuPrinterTelemetry): CachedPrinterTelemetry = CachedPrinterTelemetry(
@@ -119,6 +124,9 @@ data class CachedPrinterTelemetry(
             printerName = printerName,
             updatedAtEpochMs = telemetry.updatedAtEpochMs,
             lastErrorMessage = null,
+            hmsAlerts = telemetry.hmsAlerts,
+            chamberLightOn = telemetry.chamberLightOn,
+            amsTrays = telemetry.amsTrays,
         )
 
         fun errorSnapshot(
@@ -138,6 +146,9 @@ data class CachedPrinterTelemetry(
             printerName = printerName,
             updatedAtEpochMs = updatedAtEpochMs,
             lastErrorMessage = errorMessage,
+            hmsAlerts = previous?.hmsAlerts ?: emptyList(),
+            chamberLightOn = previous?.chamberLightOn,
+            amsTrays = previous?.amsTrays ?: emptyList(),
         )
     }
 }

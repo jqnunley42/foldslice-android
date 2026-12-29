@@ -3,7 +3,6 @@ package com.foldslice.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,13 +15,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -40,6 +42,7 @@ import com.foldslice.slicercore.model.BuiltInPrinters
 import com.foldslice.slicercore.model.HotendMode
 import com.foldslice.slicercore.model.InfillPattern
 import com.foldslice.slicercore.model.PlateType
+import com.foldslice.slicercore.model.SeamPosition
 import com.foldslice.slicercore.model.SlicerConfig
 import com.foldslice.slicercore.model.StrengthPreset
 import com.foldslice.slicercore.model.SupportMode
@@ -61,15 +64,22 @@ fun SimpleSettingsPane(
     onSelectPlateType: (PlateType) -> Unit,
     onUpdateConfig: ((SlicerConfig) -> SlicerConfig) -> Unit,
     modifier: Modifier = Modifier,
+    onSetNozzleIsHardened: (Boolean) -> Unit = {},
+    onSyncAmsFromPrinter: () -> Unit = {},
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (state.preSliceWarnings.isNotEmpty()) {
+            SlicerWarningsBanner(warnings = state.preSliceWarnings)
+        }
+
         PrinterAndNozzleCard(
             state = state,
             onSelectPrinter = onSelectPrinter,
             onSelectNozzle = onSelectNozzle,
+            onSetNozzleIsHardened = onSetNozzleIsHardened,
             onSelectHotendMode = onSelectHotendMode,
         )
 
@@ -77,6 +87,7 @@ fun SimpleSettingsPane(
             state = state,
             onSelectAmsSlot = onSelectAmsSlot,
             onAssignFilamentToSlot = onAssignFilamentToSlot,
+            onSyncAmsFromPrinter = onSyncAmsFromPrinter,
         )
 
         QualityLayerCard(
@@ -142,6 +153,7 @@ private fun PrinterAndNozzleCard(
     state: FoldSliceUiState,
     onSelectPrinter: (String) -> Unit,
     onSelectNozzle: (Double) -> Unit,
+    onSetNozzleIsHardened: (Boolean) -> Unit,
     onSelectHotendMode: (HotendMode) -> Unit,
 ) {
     val activePrinter = state.activePrinter
@@ -161,9 +173,9 @@ private fun PrinterAndNozzleCard(
         }
 
     SectionCard(title = "1. Printer & Nozzle", subtitle = capabilities) {
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             BuiltInPrinters.ALL.forEach { printer ->
                 val shortLabel = printer.displayName.removePrefix("Bambu Lab ").trim()
@@ -191,6 +203,24 @@ private fun PrinterAndNozzleCard(
             }
         }
 
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            FilterChip(
+                selected = state.activeConfig.nozzleIsHardened,
+                onClick = { onSetNozzleIsHardened(true) },
+                label = { Text("Hardened Steel") },
+                modifier = Modifier.heightIn(min = MIN_TOUCH),
+            )
+            FilterChip(
+                selected = !state.activeConfig.nozzleIsHardened,
+                onClick = { onSetNozzleIsHardened(false) },
+                label = { Text("Stainless") },
+                modifier = Modifier.heightIn(min = MIN_TOUCH),
+            )
+        }
+
         if (activePrinter.isDualNozzle) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -211,14 +241,34 @@ private fun PrinterAndNozzleCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FilamentAmsCard(state: FoldSliceUiState, onSelectAmsSlot: (Int) -> Unit, onAssignFilamentToSlot: (Int, String) -> Unit) {
+private fun FilamentAmsCard(
+    state: FoldSliceUiState,
+    onSelectAmsSlot: (Int) -> Unit,
+    onAssignFilamentToSlot: (Int, String) -> Unit,
+    onSyncAmsFromPrinter: () -> Unit,
+) {
     val activeSlot = state.activeConfig.activeAmsSlot1Based
     val activeFilament = state.activeFilament
+    val hasTelemetryTrays = !state.lastTelemetry?.amsTrays.isNullOrEmpty()
 
     SectionCard(
         title = "2. Filament & AMS Slots",
         subtitle = "Slot $activeSlot • ${activeFilament.displayName}",
     ) {
+        if (hasTelemetryTrays) {
+            OutlinedButton(
+                onClick = onSyncAmsFromPrinter,
+                modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = MIN_TOUCH),
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Sync AMS from Printer")
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -290,7 +340,8 @@ private fun FilamentAmsCard(state: FoldSliceUiState, onSelectAmsSlot: (Int) -> U
                             Modifier
                                 .size(12.dp)
                                 .clip(CircleShape)
-                                .background(parseHexColor(filament.colorHex)),
+                                .background(parseHexColor(filament.colorHex))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
                         )
                     },
                     modifier = Modifier.heightIn(min = MIN_TOUCH),
@@ -304,9 +355,15 @@ private fun FilamentAmsCard(state: FoldSliceUiState, onSelectAmsSlot: (Int) -> U
 @Composable
 private fun QualityLayerCard(state: FoldSliceUiState, onUpdateConfig: ((SlicerConfig) -> SlicerConfig) -> Unit) {
     val heights = state.supportedLayerHeightsMm
+    val seamSubtitle =
+        if (state.activeConfig.seamPosition == SeamPosition.SCARF) {
+            "Scaled for ${String.format(Locale.US, "%.1f mm", state.activeConfig.nozzleDiameterMm)} nozzle • Scarf joint softens Z-seam"
+        } else {
+            "Scaled for ${String.format(Locale.US, "%.1f mm", state.activeConfig.nozzleDiameterMm)} nozzle"
+        }
     SectionCard(
         title = "3. Quality / Layer Height",
-        subtitle = "Scaled for ${String.format(Locale.US, "%.1f mm", state.activeConfig.nozzleDiameterMm)} nozzle",
+        subtitle = seamSubtitle,
     ) {
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -317,6 +374,24 @@ private fun QualityLayerCard(state: FoldSliceUiState, onUpdateConfig: ((SlicerCo
                     selected = kotlin.math.abs(state.activeConfig.layerHeightMm - height) < 1e-4,
                     onClick = { onUpdateConfig { it.copy(layerHeightMm = height) } },
                     label = { Text(String.format(Locale.US, "%.2f mm", height)) },
+                    modifier = Modifier.heightIn(min = MIN_TOUCH),
+                )
+            }
+        }
+        Text(
+            text = "Seam",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            SeamPosition.entries.forEach { seam ->
+                FilterChip(
+                    selected = state.activeConfig.seamPosition == seam,
+                    onClick = { onUpdateConfig { it.copy(seamPosition = seam) } },
+                    label = { Text(seam.displayName) },
                     modifier = Modifier.heightIn(min = MIN_TOUCH),
                 )
             }

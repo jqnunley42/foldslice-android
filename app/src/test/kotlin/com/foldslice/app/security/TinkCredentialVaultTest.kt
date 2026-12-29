@@ -343,6 +343,52 @@ class TinkCredentialVaultTest {
         assertEquals(profile, vault.loadPrinterProfile())
     }
 
+    @Test
+    fun companionConfigEncryptsWithDistinctAadAndRedactsBearerToken() {
+        val store = InMemoryVaultKeyValueStore()
+        val aead = generateRealAead()
+        val resetCount = AtomicInteger(0)
+        val vault =
+            TinkCredentialVault(
+                store = store,
+                aeadProvider = { aead },
+                clearKeysetOnReset = { resetCount.incrementAndGet() },
+                logger = {},
+            )
+
+        val printer = sampleProfile()
+        val companion =
+            SavedCompanionConfig(
+                serverUrl = "https://cad.home.arpa:8443",
+                bearerToken = "super-secret-companion-token-xyz",
+            )
+        assertFalse(companion.toString().contains(companion.bearerToken))
+        assertTrue(companion.toString().contains("<redacted>"))
+
+        vault.savePrinterProfile(printer)
+        vault.saveCompanionConfig(companion)
+        assertTrue(vault.hasSavedCompanionConfig())
+
+        val rawCipher = requireNotNull(store.getString(TinkCredentialVault.COMPANION_CIPHERTEXT_KEY))
+        assertFalse(rawCipher.contains(companion.bearerToken))
+        assertFalse(rawCipher.contains(companion.serverUrl))
+        assertEquals(companion, vault.loadCompanionConfig())
+
+        // Clearing companion config preserves the saved printer profile and healthy keyset.
+        vault.clearCompanionConfig()
+        assertFalse(vault.hasSavedCompanionConfig())
+        assertNull(vault.loadCompanionConfig())
+        assertEquals(printer, vault.loadPrinterProfile())
+        assertEquals(0, resetCount.get())
+
+        // Swapping ciphertext between keys must fail GCM authentication due to distinct AAD.
+        val printerCipher = requireNotNull(store.getString(TinkCredentialVault.PROFILE_CIPHERTEXT_KEY))
+        store.putString(TinkCredentialVault.COMPANION_CIPHERTEXT_KEY, printerCipher)
+        assertNull(vault.loadCompanionConfig())
+        assertEquals(1, resetCount.get())
+        assertNotNull(vault.vaultResetNotice)
+    }
+
     private fun sampleProfile(): SavedPrinterProfile = SavedPrinterProfile(
         displayName = "Bambu H2C",
         host = "192.168.1.90",

@@ -40,12 +40,25 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
     private val _events = Channel<FoldSliceUiEvent>(capacity = Channel.BUFFERED)
     val events: Flow<FoldSliceUiEvent> = _events.receiveAsFlow()
 
+    private val nextObjectId = AtomicInteger(1)
+
+    val workspaceOps: PlateWorkspaceController =
+        PlateWorkspaceController(
+            uiState = _uiState,
+            scope = viewModelScope,
+            deps = deps,
+            emitEvent = { event -> _events.send(event) },
+            nextObjectId = nextObjectId,
+        )
+
     val configOps: FoldSliceConfigController =
         FoldSliceConfigController(
             uiState = _uiState,
             scope = viewModelScope,
             deps = deps,
             emitEvent = { event -> _events.send(event) },
+            onActiveSliceInvalidated = { workspaceOps.invalidateActiveSliceInPlates() },
+            onConfigPersisted = { workspaceOps.scheduleAutoSave() },
         )
 
     val lanOps: PrinterLanController =
@@ -55,7 +68,15 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
             deps = deps,
         )
 
-    private val nextObjectId = AtomicInteger(1)
+    val cadOps: CadScriptController =
+        CadScriptController(
+            uiState = _uiState,
+            scope = viewModelScope,
+            deps = deps,
+            emitEvent = { event -> _events.send(event) },
+            onPlaceMeshesOnPlate = { meshes, sourceLabel -> addMeshesToPlate(meshes, sourceLabel) },
+        )
+
     private var activeSliceCancelFlag: AtomicBoolean? = null
     private var sliceJob: Job? = null
     private var pendingExportArtifact: ExportedArtifact? = null
@@ -77,8 +98,13 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
 
     private fun loadInitialState() {
         viewModelScope.launch {
+            withContext(deps.dispatchers.io) {
+                runCatching { deps.workspaceStore.sweepStaleGcodeCache() }
+            }
             val savedPrinter =
                 withContext(deps.dispatchers.io) { runCatching { deps.credentialStore.loadPrinterProfile() }.getOrNull() }
+            val savedCompanion =
+                withContext(deps.dispatchers.io) { runCatching { deps.credentialStore.loadCompanionConfig() }.getOrNull() }
             val resetNotice =
                 withContext(deps.dispatchers.io) { runCatching { deps.credentialStore.consumeVaultResetNotice() }.getOrNull() }
             val initialPrefs = runCatching { deps.preferencesStore.preferencesState.first() }.getOrNull()
@@ -94,10 +120,16 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                         isAdvancedMode = initialPrefs.isAdvancedMode,
                         activeConfig = clampedConfig,
                         baselineConfig = baseline,
+                        preSliceWarnings = FoldSliceDomainHelpers.computePreSliceWarnings(current.objects, clampedConfig),
                         savedOrcaProfiles = initialPrefs.savedOrcaProfiles,
                         recentPlates = initialPrefs.recentPlates,
                         lastTelemetry = initialPrefs.lastPrinterTelemetry,
                         savedPrinterProfile = savedPrinter,
+                        cadStudio =
+                        current.cadStudio.copy(
+                            savedCompanionUrl = savedCompanion?.serverUrl,
+                            hasCompanionToken = !savedCompanion?.bearerToken.isNullOrBlank(),
+                        ),
                         vaultResetNotice = resetNotice,
                         gcodeValidation = validation,
                         isWifiConnected = deps.wifiStatusProvider(),
@@ -107,11 +139,18 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                 _uiState.update { current ->
                     current.copy(
                         savedPrinterProfile = savedPrinter,
+                        cadStudio =
+                        current.cadStudio.copy(
+                            savedCompanionUrl = savedCompanion?.serverUrl,
+                            hasCompanionToken = !savedCompanion?.bearerToken.isNullOrBlank(),
+                        ),
                         vaultResetNotice = resetNotice,
                         isWifiConnected = deps.wifiStatusProvider(),
                     )
                 }
             }
+
+            workspaceOps.restoreWorkspaceIfPresent()
 
             deps.preferencesStore.preferencesState.collect { prefs ->
                 _uiState.update { current ->
@@ -215,14 +254,18 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
     }
 
     fun selectObject(objectId: String?) {
-        _uiState.update { it.copy(selectedObjectId = objectId) }
+        _uiState.update { state -> workspaceOps.syncActivePlateInState(state, selectedObjectId = objectId) }
     }
 
     fun deleteSelectedObject() {
-        _uiState.update { current ->
-            val targetId = current.selectedObjectId ?: return@update current
-            val remaining = current.objects.filterNot { it.id == targetId }
-            current.copy(
+        val current = _uiState.value
+        val targetId = current.selectedObjectId ?: return
+        val oldSlice = current.slicedPlate
+        workspaceOps.recordUndoBeforeMutation()
+        val remaining = current.objects.filterNot { it.id == targetId }
+        _uiState.update { state ->
+            workspaceOps.syncActivePlateInState(
+                state = state,
                 objects = remaining,
                 selectedObjectId = remaining.lastOrNull()?.id,
                 slicedPlate = null,
@@ -231,6 +274,10 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                 isLayFlatPickMode = false,
             )
         }
+        if (oldSlice != null) {
+            workspaceOps.deleteUnreferencedGcodeFiles(listOf(oldSlice.gcodeFile))
+        }
+        workspaceOps.scheduleAutoSave()
     }
 
     fun duplicateSelectedObject() {
@@ -246,6 +293,8 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
         val combined = current.objects + copyObj
         val printer = current.activePrinter
         val hotendMode = current.activeConfig.hotendMode
+        val oldSlice = current.slicedPlate
+        workspaceOps.recordUndoBeforeMutation()
         viewModelScope.launch {
             val arranged =
                 withContext(deps.dispatchers.default) {
@@ -254,7 +303,8 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                     }.getOrDefault(combined)
                 }
             _uiState.update { state ->
-                state.copy(
+                workspaceOps.syncActivePlateInState(
+                    state = state,
                     objects = arranged,
                     selectedObjectId = copyObj.id,
                     slicedPlate = null,
@@ -262,10 +312,15 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                     selectedLayerIndex = 0,
                 )
             }
+            if (oldSlice != null) {
+                workspaceOps.deleteUnreferencedGcodeFiles(listOf(oldSlice.gcodeFile))
+            }
+            workspaceOps.scheduleAutoSave()
         }
     }
 
     fun assignSelectedObjectAmsSlot(slot1Based: Int) {
+        workspaceOps.recordUndoBeforeMutation()
         updateSelectedObject { obj ->
             val hotendForSlot =
                 if (_uiState.value.activePrinter.isDualNozzle) {
@@ -278,11 +333,14 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                 }
             obj.copy(amsSlot1Based = slot1Based, hotendIndex = hotendForSlot)
         }
+        workspaceOps.scheduleAutoSave()
     }
 
     fun assignSelectedObjectHotend(hotendIndex: Int) {
         val clamped = if (_uiState.value.activePrinter.isDualNozzle) hotendIndex.coerceIn(0, 1) else 0
+        workspaceOps.recordUndoBeforeMutation()
         updateSelectedObject { obj -> obj.copy(hotendIndex = clamped) }
+        workspaceOps.scheduleAutoSave()
     }
 
     fun setActiveTransformTool(tool: TransformTool) {
@@ -326,6 +384,7 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
         _uiState.update {
             it.copy(
                 isLayFlatPickMode = enabled,
+                isDragMoveMode = if (enabled) false else it.isDragMoveMode,
                 activeTransformTool = if (enabled) TransformTool.LAY_FLAT else it.activeTransformTool,
                 showToolpathPreview = if (enabled) false else it.showToolpathPreview,
             )
@@ -333,11 +392,15 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
     }
 
     fun onFacePickedForLayFlat(objectId: String, triangleIndex: Int) {
-        val target = _uiState.value.objects.firstOrNull { it.id == objectId } ?: return
+        val current = _uiState.value
+        val target = current.objects.firstOrNull { it.id == objectId } ?: return
+        val oldSlice = current.slicedPlate
         try {
             val flattened = MeshTransformOps.layFlatOnFace(target, triangleIndex)
+            workspaceOps.recordUndoBeforeMutation()
             _uiState.update { state ->
-                state.copy(
+                workspaceOps.syncActivePlateInState(
+                    state = state,
                     objects = state.objects.map { if (it.id == objectId) flattened else it },
                     selectedObjectId = objectId,
                     isLayFlatPickMode = false,
@@ -347,6 +410,10 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                     snackbarMessage = "Laid '${target.name}' flat on selected face.",
                 )
             }
+            if (oldSlice != null) {
+                workspaceOps.deleteUnreferencedGcodeFiles(listOf(oldSlice.gcodeFile))
+            }
+            workspaceOps.scheduleAutoSave()
         } catch (error: SlicerException) {
             _uiState.update {
                 it.copy(isLayFlatPickMode = false, snackbarMessage = error.message ?: "Unable to lay flat on that face.")
@@ -368,14 +435,17 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
         val objectsSnapshot = current.objects
         val printer = current.activePrinter
         val hotendMode = current.activeConfig.hotendMode
+        val oldSlice = current.slicedPlate
         viewModelScope.launch {
             try {
                 val arranged =
                     withContext(deps.dispatchers.default) {
                         AutoArranger.arrange(objectsSnapshot, printer, hotendMode, AUTO_ARRANGE_SPACING_MM)
                     }
-                _uiState.update {
-                    it.copy(
+                workspaceOps.recordUndoBeforeMutation()
+                _uiState.update { state ->
+                    workspaceOps.syncActivePlateInState(
+                        state = state,
                         objects = arranged,
                         slicedPlate = null,
                         showToolpathPreview = false,
@@ -383,6 +453,10 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                         snackbarMessage = "Auto-arranged ${arranged.size} object${if (arranged.size == 1) "" else "s"}.",
                     )
                 }
+                if (oldSlice != null) {
+                    workspaceOps.deleteUnreferencedGcodeFiles(listOf(oldSlice.gcodeFile))
+                }
+                workspaceOps.scheduleAutoSave()
             } catch (error: SlicerException.OutOfPrintableBounds) {
                 _uiState.update { it.copy(snackbarMessage = error.message ?: "Objects exceed printable build plate bounds.") }
             } catch (error: SlicerException.InvalidGeometry) {
@@ -410,7 +484,8 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
 
     fun selectLayer(layerIndex: Int) {
         _uiState.update { current ->
-            current.copy(selectedLayerIndex = layerIndex.coerceIn(0, (current.layerCount - 1).coerceAtLeast(0)))
+            val clamped = layerIndex.coerceIn(0, (current.layerCount - 1).coerceAtLeast(0))
+            workspaceOps.syncActivePlateInState(current, selectedLayerIndex = clamped)
         }
     }
 
@@ -430,11 +505,13 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
         val plateName = current.currentPlateName
         val objectsSnapshot = current.objects
         val configSnapshot = current.activeConfig
+        val previousSlice = current.slicedPlate
         _uiState.update {
             it.copy(isSlicing = true, sliceProgressFraction = 0f, sliceProgressStage = "Preparing plate...", isLayFlatPickMode = false)
         }
         sliceJob =
             viewModelScope.launch {
+                val managedGcodeFile = withContext(deps.dispatchers.io) { deps.sliceCacheFileProvider() }
                 try {
                     val slicedPlate =
                         withContext(deps.dispatchers.default) {
@@ -450,21 +527,30 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                                         }
                                     }
                                 },
+                                outputGcodeFile = managedGcodeFile,
                             )
                         }
                     if (activeSliceCancelFlag !== jobCancelFlag || jobCancelFlag.get()) {
+                        withContext(deps.dispatchers.io) { slicedPlate.deleteGcodeFile() }
                         return@launch
                     }
                     activeSliceCancelFlag = null
+                    val topLayer = (slicedPlate.toolpathBuffer.layerCount - 1).coerceAtLeast(0)
                     _uiState.update { state ->
-                        state.copy(
-                            isSlicing = false,
-                            sliceProgressFraction = 1f,
-                            sliceProgressStage = "Complete",
-                            slicedPlate = slicedPlate,
-                            selectedLayerIndex = (slicedPlate.layers.size - 1).coerceAtLeast(0),
-                            showToolpathPreview = true,
-                        )
+                        workspaceOps
+                            .syncActivePlateInState(
+                                state = state,
+                                slicedPlate = slicedPlate,
+                                selectedLayerIndex = topLayer,
+                                showToolpathPreview = true,
+                            ).copy(
+                                isSlicing = false,
+                                sliceProgressFraction = 1f,
+                                sliceProgressStage = "Complete",
+                            )
+                    }
+                    if (previousSlice != null && previousSlice.gcodeFile != slicedPlate.gcodeFile) {
+                        workspaceOps.deleteUnreferencedGcodeFiles(listOf(previousSlice.gcodeFile))
                     }
                     val summary =
                         RecentPlateSummary.fromPrintSummary(
@@ -478,6 +564,7 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                     deps.preferencesStore.recordRecentPlate(summary)
                     runCatching { deps.widgetUpdater.refresh() }
                 } catch (_: SlicerException.Cancelled) {
+                    withContext(deps.dispatchers.io) { managedGcodeFile.delete() }
                     if (activeSliceCancelFlag === jobCancelFlag) {
                         activeSliceCancelFlag = null
                         _uiState.update {
@@ -490,12 +577,14 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                         }
                     }
                 } catch (cancelled: CancellationException) {
+                    withContext(deps.dispatchers.io) { managedGcodeFile.delete() }
                     if (activeSliceCancelFlag === jobCancelFlag) {
                         activeSliceCancelFlag = null
                         _uiState.update { it.copy(isSlicing = false, sliceProgressFraction = 0f, sliceProgressStage = "") }
                     }
                     throw cancelled
                 } catch (error: SlicerException) {
+                    withContext(deps.dispatchers.io) { managedGcodeFile.delete() }
                     if (activeSliceCancelFlag === jobCancelFlag) {
                         activeSliceCancelFlag = null
                         _uiState.update {
@@ -526,14 +615,18 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
         val objectsSnapshot = _uiState.value.objects
         _uiState.update { it.copy(isBusyExporting = true) }
         viewModelScope.launch {
+            val tempFile = withContext(deps.dispatchers.io) { deps.tempExport3mfFileProvider() }
             try {
-                val bytes = withContext(deps.dispatchers.default) { deps.platePackager.packageToBytes(plate, objectsSnapshot) }
+                withContext(deps.dispatchers.default) {
+                    deps.platePackager.packageGcode3mfToFile(plate, objectsSnapshot, tempFile)
+                }
                 val artifact =
                     ExportedArtifact(
                         target = ExportTarget.GCODE_3MF,
                         fileName = "${FoldSliceDomainHelpers.slugify(plate.plateName)}.gcode.3mf",
                         mimeType = ExportTarget.GCODE_3MF.mimeType,
-                        bytes = bytes,
+                        sourceFile = tempFile,
+                        deleteSourceAfterUse = true,
                         shareAfterSave = shareSheet,
                     )
                 _uiState.update { it.copy(isBusyExporting = false) }
@@ -541,10 +634,12 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                     if (shareSheet) FoldSliceUiEvent.LaunchShareFile(artifact) else FoldSliceUiEvent.LaunchCreateDocument(artifact),
                 )
             } catch (error: IOException) {
+                withContext(deps.dispatchers.io) { tempFile.delete() }
                 _uiState.update {
                     it.copy(isBusyExporting = false, snackbarMessage = "Failed to package .gcode.3mf (${error.javaClass.simpleName}).")
                 }
             } catch (error: IllegalStateException) {
+                withContext(deps.dispatchers.io) { tempFile.delete() }
                 _uiState.update {
                     it.copy(isBusyExporting = false, snackbarMessage = error.message ?: "Failed to package .gcode.3mf.")
                 }
@@ -559,7 +654,8 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                 target = ExportTarget.RAW_GCODE,
                 fileName = "${FoldSliceDomainHelpers.slugify(plate.plateName)}.gcode",
                 mimeType = ExportTarget.RAW_GCODE.mimeType,
-                bytes = plate.gcode.toByteArray(Charsets.UTF_8),
+                sourceFile = plate.gcodeFile,
+                deleteSourceAfterUse = false,
                 shareAfterSave = shareSheet,
             )
         viewModelScope.launch {
@@ -574,6 +670,8 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
         val defaultSlot = current.activeConfig.activeAmsSlot1Based
         val defaultHotend = if (printer.isDualNozzle && hotendMode == HotendMode.RIGHT) 1 else 0
         val existingObjects = current.objects
+        val oldSlice = current.slicedPlate
+        workspaceOps.recordUndoBeforeMutation()
         viewModelScope.launch {
             val (added, arranged) =
                 withContext(deps.dispatchers.default) {
@@ -607,7 +705,8 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                     created to packed
                 }
             _uiState.update { state ->
-                state.copy(
+                workspaceOps.syncActivePlateInState(
+                    state = state,
                     objects = arranged,
                     selectedObjectId = added.lastOrNull()?.id ?: state.selectedObjectId,
                     slicedPlate = null,
@@ -617,25 +716,38 @@ class FoldSliceViewModel(private val deps: FoldSliceDependencies) : ViewModel() 
                     snackbarMessage = "Loaded ${added.size} object${if (added.size == 1) "" else "s"} from $sourceLabel.",
                 )
             }
+            if (oldSlice != null) {
+                workspaceOps.deleteUnreferencedGcodeFiles(listOf(oldSlice.gcodeFile))
+            }
+            workspaceOps.scheduleAutoSave()
         }
     }
 
     private fun updateSelectedObject(transform: (PlateObject) -> PlateObject) {
         _uiState.update { current ->
             val targetId = current.selectedObjectId ?: return@update current
-            current.copy(objects = current.objects.map { obj -> if (obj.id == targetId) transform(obj) else obj })
+            val updated = current.objects.map { obj -> if (obj.id == targetId) transform(obj) else obj }
+            workspaceOps.syncActivePlateInState(current, objects = updated)
         }
     }
 
     private fun updateSelectedObjectWithTransform(transform: (PlateObject) -> PlateObject) {
+        val oldSlice = _uiState.value.slicedPlate
+        workspaceOps.recordUndoBeforeMutation()
         _uiState.update { current ->
             val targetId = current.selectedObjectId ?: return@update current
-            current.copy(
-                objects = current.objects.map { obj -> if (obj.id == targetId) transform(obj) else obj },
+            val updated = current.objects.map { obj -> if (obj.id == targetId) transform(obj) else obj }
+            workspaceOps.syncActivePlateInState(
+                state = current,
+                objects = updated,
                 slicedPlate = null,
                 showToolpathPreview = false,
                 selectedLayerIndex = 0,
             )
         }
+        if (oldSlice != null) {
+            workspaceOps.deleteUnreferencedGcodeFiles(listOf(oldSlice.gcodeFile))
+        }
+        workspaceOps.scheduleAutoSave()
     }
 }

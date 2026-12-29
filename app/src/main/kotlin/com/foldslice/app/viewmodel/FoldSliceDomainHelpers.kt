@@ -1,15 +1,21 @@
 package com.foldslice.app.viewmodel
 
 import com.foldslice.app.data.SavedOrcaProfile
+import com.foldslice.bambulan.model.AmsTrayStatus
 import com.foldslice.bambulan.model.BambuLanException
 import com.foldslice.bambulan.model.ServerCertificateInfo
+import com.foldslice.slicercore.engine.SlicerEngineValidator
 import com.foldslice.slicercore.gcode.CustomGcodeValidator
+import com.foldslice.slicercore.model.BuiltInFilaments
 import com.foldslice.slicercore.model.FilamentPreset
 import com.foldslice.slicercore.model.HotendMode
+import com.foldslice.slicercore.model.PlateObject
 import com.foldslice.slicercore.model.PlateType
 import com.foldslice.slicercore.model.PrinterPreset
+import com.foldslice.slicercore.model.SlicedPlate
 import com.foldslice.slicercore.model.SlicerConfig
 import com.foldslice.slicercore.model.SlicerException
+import com.foldslice.slicercore.model.SlicerWarning
 import com.foldslice.slicercore.model.StrengthPreset
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -18,6 +24,8 @@ import java.security.MessageDigest
 import java.util.Locale
 
 private const val MAX_SAFE_FILENAME_LEN = 48
+private const val HEX_RGB_LENGTH = 6
+private const val HEX_RGBA_LENGTH = 8
 
 internal object FoldSliceDomainHelpers {
     fun clampConfigToPrinter(config: SlicerConfig): SlicerConfig {
@@ -53,6 +61,9 @@ internal object FoldSliceDomainHelpers {
         activeAmsSlot1Based = config.activeAmsSlot1Based,
         amsSlots = config.amsSlots,
     )
+
+    fun computePreSliceWarnings(objects: List<PlateObject>, config: SlicerConfig): List<SlicerWarning> =
+        SlicerEngineValidator.preSliceWarnings(objects = objects, config = config)
 
     fun validateGcode(config: SlicerConfig): GcodeValidationState {
         val printer = config.resolvedPrinter()
@@ -104,6 +115,7 @@ internal object FoldSliceDomainHelpers {
             current.copy(
                 printerPresetId = printer.id,
                 nozzleDiameterMm = nextNozzle,
+                nozzleIsHardened = printer.defaultHardenedNozzle,
                 hotendMode = nextHotend,
                 nozzleTempFirstLayerC = current.nozzleTempFirstLayerC.coerceIn(0, printer.maxNozzleTempC),
                 nozzleTempOtherLayersC = current.nozzleTempOtherLayersC.coerceIn(0, printer.maxNozzleTempC),
@@ -190,6 +202,34 @@ internal object FoldSliceDomainHelpers {
         return updated to buildBaselineFor(updated)
     }
 
+    fun matchAmsTrayToFilament(tray: AmsTrayStatus): FilamentPreset? {
+        val normalized = tray.filamentType.trim().uppercase(Locale.ROOT)
+        if (normalized.isBlank() || normalized == "EMPTY") {
+            return null
+        }
+        val exactMatch = BuiltInFilaments.ALL.firstOrNull { it.materialFamily.uppercase(Locale.ROOT) == normalized }
+        if (exactMatch != null) {
+            return exactMatch
+        }
+        return when {
+            normalized.contains("PETG-CF") || normalized.contains("PETG CF") -> BuiltInFilaments.PETG_CF
+            normalized.contains("PA6-CF") || normalized.contains("PA-CF") || normalized.contains("PA6") -> BuiltInFilaments.PA6_CF
+            normalized.contains("TPU") -> BuiltInFilaments.TPU_FOR_AMS
+            normalized.contains("PETG") -> BuiltInFilaments.PETG
+            normalized.contains("ASA") -> BuiltInFilaments.ASA
+            normalized.contains("ABS") -> BuiltInFilaments.ABS
+            normalized == "PC" || normalized.startsWith("PC ") || normalized.startsWith("PC-") -> BuiltInFilaments.PC
+            normalized.contains("PLA") -> BuiltInFilaments.PLA
+            else -> null
+        }
+    }
+
+    fun normalizeHexColorOrNull(rawColor: String): String? {
+        val hex = rawColor.trim().removePrefix("#").uppercase(Locale.ROOT)
+        val isValidHex = (hex.length == HEX_RGB_LENGTH || hex.length == HEX_RGBA_LENGTH) && hex.all { it in '0'..'9' || it in 'A'..'F' }
+        return if (isValidHex) "#${hex.take(HEX_RGB_LENGTH)}" else null
+    }
+
     fun parseSavedOrcaLibrary(profiles: List<SavedOrcaProfile>): Map<String, JsonObject> {
         val library = LinkedHashMap<String, JsonObject>()
         for (profile in profiles) {
@@ -220,10 +260,7 @@ internal object FoldSliceDomainHelpers {
      * Builds the positional 0-based `ams_mapping` array matching 1-based `<filament id="N">`
      * entries in `slice_info.config`, filling unused filament positions with `-1`.
      */
-    fun buildAmsMapping(
-        plate: com.foldslice.slicercore.model.SlicedPlate,
-        objects: List<com.foldslice.slicercore.model.PlateObject>,
-    ): List<Int> {
+    fun buildAmsMapping(plate: SlicedPlate, objects: List<PlateObject>): List<Int> {
         val usedSlots1Based =
             plate.summary.slotUsages
                 .map { it.slot1Based }
@@ -253,6 +290,8 @@ internal object FoldSliceDomainHelpers {
         is BambuLanException.CertificatePinMismatch -> "Printer TLS certificate changed — connection blocked."
         is BambuLanException.AuthenticationFailed -> "Printer rejected LAN access code."
         is BambuLanException.CloudSafeModeBlocksAutoStart -> "Cloud-Safe mode blocks auto-start."
+        is BambuLanException.CloudSafeModeBlocksControl ->
+            error.message ?: "Cloud-Safe mode blocks remote print control and chamber light commands."
         is BambuLanException.ProtocolError -> error.message ?: "Unexpected printer protocol response."
         is BambuLanException.TransportIoError -> error.message ?: "Printer unreachable on local Wi-Fi."
     }
