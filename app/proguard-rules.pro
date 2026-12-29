@@ -25,6 +25,20 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+# Jetpack Compose Runtime / UI
+-keepattributes Signature, RuntimeVisibleAnnotations, AnnotationDefault
+-keepclassmembers class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
+
+# WorkManager Workers (instantiated reflectively by WorkManager)
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+-keep class * extends androidx.work.CoroutineWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
 # Google Tink Android (AEAD / AndroidKeysetManager)
 -keep class com.google.crypto.tink.** { *; }
 -dontwarn com.google.errorprone.annotations.**
@@ -34,3 +48,7 @@
 -keep class androidx.glance.** { *; }
 -keep class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver { *; }
 -keep class * extends androidx.glance.appwidget.GlanceAppWidget { *; }
+-keep class * implements androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+    *;
+}

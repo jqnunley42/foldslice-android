@@ -25,10 +25,10 @@ class ApkPageAlignmentVerifierTest {
             buildSyntheticElf64(
                 elfClass = 2,
                 loadSegments =
-                    listOf(
-                        SyntheticSegment(offset = 0x0L, vaddr = 0x0L, align = 0x4000L),
-                        SyntheticSegment(offset = 0x4000L, vaddr = 0x8000L, align = 0x4000L),
-                    ),
+                listOf(
+                    SyntheticSegment(offset = 0x0L, vaddr = 0x0L, align = 0x4000L),
+                    SyntheticSegment(offset = 0x4000L, vaddr = 0x8000L, align = 0x4000L),
+                ),
             )
         val apkFile = tempFolder.newFile("valid-16kb.apk")
         writeAlignedZipWithStoredEntry(
@@ -152,16 +152,9 @@ class ApkPageAlignmentVerifierTest {
         assertTrue(classError.message.orEmpty().contains("ELFCLASS64"))
     }
 
-    private data class SyntheticSegment(
-        val offset: Long,
-        val vaddr: Long,
-        val align: Long,
-    )
+    private data class SyntheticSegment(val offset: Long, val vaddr: Long, val align: Long)
 
-    private fun buildSyntheticElf64(
-        elfClass: Int,
-        loadSegments: List<SyntheticSegment>,
-    ): ByteArray {
+    private fun buildSyntheticElf64(elfClass: Int, loadSegments: List<SyntheticSegment>): ByteArray {
         val headerSize = 64
         val phdrSize = 56
         val totalSize = headerSize + phdrSize * loadSegments.size + 64
@@ -194,12 +187,7 @@ class ApkPageAlignmentVerifierTest {
         return bytes
     }
 
-    private fun writeAlignedZipWithStoredEntry(
-        targetFile: File,
-        entryName: String,
-        payload: ByteArray,
-        targetAlignment: Int,
-    ) {
+    private fun writeAlignedZipWithStoredEntry(targetFile: File, entryName: String, payload: ByteArray, targetAlignment: Int) {
         val nameBytes = entryName.toByteArray(StandardCharsets.UTF_8)
         val baseHeaderLen = 30 + nameBytes.size
         val remainder = baseHeaderLen % targetAlignment

@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  All cloud-backup and device-transfer domains are strictly excluded, including SharedPreferences
+  files holding the Google Tink AndroidKeysetManager keyset (foldslice_tink_keyset.xml) and
+  encrypted Bambu LAN credentials (foldslice_printer_vault.xml), plus Jetpack DataStore files.
+-->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
