@@ -53,7 +53,7 @@ enum class StrengthPreset(
         defaultTopShellLayers = 7,
         defaultBottomShellLayers = 6,
         defaultInfillDensityPercent = 40,
-        defaultInfillPattern = InfillPattern.CUBIC,
+        defaultInfillPattern = InfillPattern.GYROID,
     ),
 }
 
