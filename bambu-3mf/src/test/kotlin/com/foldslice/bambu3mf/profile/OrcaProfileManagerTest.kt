@@ -362,5 +362,83 @@ class OrcaProfileManagerTest {
         assertEquals(20, result.config.skirtLoops)
     }
 
+    @Test
+    fun importsAndRoundTripsPhase3ProfileKeysAndAliases() {
+        val base = SlicerConfig.fromPresets(printer = BuiltInPrinters.A1_MINI, filament = BuiltInFilaments.PLA)
+        val aliasJson =
+            """
+            {
+              "name": "Phase3 Alias Profile",
+              "type": "process",
+              "printer_model_id": "O1C",
+              "nozzle_type": "hardened_steel",
+              "seam_position": "aligned",
+              "seam_slope_type": "contour",
+              "wall_generator": "classic",
+              "gap_fill_enabled": false,
+              "bridge_flow": "0.82",
+              "bridge_speed": "37.5",
+              "slow_down_for_curled_perimeters": "0",
+              "enable_pressure_advance": ["1"],
+              "pressure_advance": ["0.0415"]
+            }
+            """.trimIndent()
+
+        val imported = OrcaProfileManager.importProfileJson(aliasJson, baseConfig = base)
+        assertTrue("Expected zero warnings: ${imported.warnings}", imported.warnings.isEmpty())
+        assertTrue("Expected zero unsupported keys: ${imported.unsupportedKeys}", imported.unsupportedKeys.isEmpty())
+        val c = imported.config
+        assertEquals(true, c.nozzleIsHardened)
+        assertEquals(SeamPosition.SCARF, c.seamPosition)
+        assertEquals(false, c.arachneThinWallsEnabled)
+        assertEquals(false, c.gapFillEnabled)
+        assertEquals(0.82, c.bridgeFlowRatio, 1e-6)
+        assertEquals(37.5, c.bridgeSpeedMmPerS, 1e-6)
+        assertEquals(false, c.overhangSlowdownEnabled)
+        assertEquals(0.0415, c.pressureAdvanceK, 1e-6)
+        val activeSlot = c.amsSlots.first { it.slot1Based == c.activeAmsSlot1Based }
+        assertEquals(0.0415, requireNotNull(activeSlot.pressureAdvanceOverrideK), 1e-6)
+
+        val exported = OrcaProfileManager.exportProcessAndFilamentJson(c, "Phase3 Exported")
+        val reimported = OrcaProfileManager.importProfileJson(exported, baseConfig = base)
+        assertTrue("Round-trip warnings: ${reimported.warnings}", reimported.warnings.isEmpty())
+        assertTrue("Round-trip unsupported keys: ${reimported.unsupportedKeys}", reimported.unsupportedKeys.isEmpty())
+        val rc = reimported.config
+        assertEquals(true, rc.nozzleIsHardened)
+        assertEquals(SeamPosition.SCARF, rc.seamPosition)
+        assertEquals(false, rc.arachneThinWallsEnabled)
+        assertEquals(false, rc.gapFillEnabled)
+        assertEquals(0.82, rc.bridgeFlowRatio, 1e-6)
+        assertEquals(37.5, rc.bridgeSpeedMmPerS, 1e-6)
+        assertEquals(false, rc.overhangSlowdownEnabled)
+        assertEquals(0.0415, requireNotNull(rc.amsSlots.first { it.slot1Based == rc.activeAmsSlot1Based }.pressureAdvanceOverrideK), 1e-6)
+
+        val brassJson =
+            """
+            {
+              "name": "Brass Nozzle Check",
+              "type": "machine",
+              "nozzle_type": "brass",
+              "wall_generator": "arachne",
+              "enable_gap_fill": "1",
+              "enable_overhang_speed": "1",
+              "seam_position": "scarf",
+              "enable_pressure_advance": ["0"],
+              "pressure_advance": ["0.025"]
+            }
+            """.trimIndent()
+        val brassResult = OrcaProfileManager.importProfileJson(brassJson, baseConfig = c)
+        assertEquals(false, brassResult.config.nozzleIsHardened)
+        assertEquals(true, brassResult.config.arachneThinWallsEnabled)
+        assertEquals(true, brassResult.config.gapFillEnabled)
+        assertEquals(true, brassResult.config.overhangSlowdownEnabled)
+        assertEquals(SeamPosition.SCARF, brassResult.config.seamPosition)
+        assertEquals(0.025, brassResult.config.pressureAdvanceK, 1e-6)
+        assertEquals(null, brassResult.config.amsSlots.first().pressureAdvanceOverrideK)
+
+        val stainlessJson = """{"name":"Stainless Check","nozzle_type":"stainless_steel"}"""
+        assertEquals(false, OrcaProfileManager.importProfileJson(stainlessJson, baseConfig = c).config.nozzleIsHardened)
+    }
+
     private fun parseObj(json: String): JsonObject = Json.parseToJsonElement(json).jsonObject
 }

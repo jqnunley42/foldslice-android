@@ -77,6 +77,13 @@ internal object BuiltInOrcaProfiles {
                 "top_surface_line_width" to JsonPrimitive("0.42"),
                 "sparse_infill_line_width" to JsonPrimitive("0.45"),
                 "seam_position" to JsonPrimitive("aligned"),
+                "seam_slope_type" to JsonPrimitive("none"),
+                "wall_generator" to JsonPrimitive("arachne"),
+                "enable_gap_fill" to JsonPrimitive("1"),
+                "bridge_flow" to JsonPrimitive("0.95"),
+                "bridge_speed" to JsonPrimitive("50"),
+                "enable_overhang_speed" to JsonPrimitive("1"),
+                "slow_down_for_curled_perimeters" to JsonPrimitive("1"),
                 "elefant_foot_compensation" to JsonPrimitive("0.15"),
                 "wall_loops" to JsonPrimitive("2"),
                 "top_shell_layers" to JsonPrimitive("5"),
@@ -132,12 +139,14 @@ internal object BuiltInOrcaProfiles {
                 "additional_cooling_fan_speed" to JsonArray(listOf(JsonPrimitive("70"))),
                 "exhaust_fan_speed" to JsonArray(listOf(JsonPrimitive("70"))),
                 "filament_max_volumetric_speed" to JsonArray(listOf(JsonPrimitive("21"))),
+                "enable_pressure_advance" to JsonArray(listOf(JsonPrimitive("0"))),
                 "pressure_advance" to JsonArray(listOf(JsonPrimitive("0.02"))),
             )
     }
 
     private fun putMachineProfiles(target: MutableMap<String, JsonObject>) {
         for (printer in BuiltInPrinters.ALL) {
+            val nozzleType = if (printer.defaultHardenedNozzle) "hardened_steel" else "stainless_steel"
             for (nozzle in printer.supportedNozzlesMm) {
                 val nozzleStr = XmlSanitizer.formatCompactDecimal(nozzle, 2)
                 val profileName = "${printer.displayName} $nozzleStr nozzle"
@@ -155,6 +164,7 @@ internal object BuiltInOrcaProfiles {
                         "printer_model" to JsonPrimitive(printer.displayName),
                         "printer_model_id" to JsonPrimitive(printer.bambuModelId),
                         "nozzle_diameter" to nozzleList,
+                        "nozzle_type" to JsonPrimitive(nozzleType),
                     )
             }
             target[printer.displayName] =

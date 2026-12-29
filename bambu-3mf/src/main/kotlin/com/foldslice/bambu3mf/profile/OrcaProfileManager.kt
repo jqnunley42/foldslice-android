@@ -2,7 +2,6 @@ package com.foldslice.bambu3mf.profile
 
 import com.foldslice.bambu3mf.packager.XmlSanitizer
 import com.foldslice.slicercore.model.AdhesionType
-import com.foldslice.slicercore.model.AmsSlotConfig
 import com.foldslice.slicercore.model.BuiltInFilaments
 import com.foldslice.slicercore.model.BuiltInPrinters
 import com.foldslice.slicercore.model.HotendMode
@@ -76,113 +75,14 @@ object OrcaProfileManager {
     private const val MAX_WALL_LOOPS: Int = 50
     private const val MAX_SHELL_LAYERS: Int = 100
     private const val MAX_SUPPORT_INTERFACE_LAYERS: Int = 20
+    private const val MIN_BRIDGE_FLOW_RATIO: Double = 0.1
+    private const val MAX_BRIDGE_FLOW_RATIO: Double = 2.0
     private const val MAX_SKIRT_LOOPS: Int = 20
 
     private val prettyJson: Json =
         Json {
             prettyPrint = true
         }
-
-    private val ENVELOPE_KEYS: Set<String> =
-        setOf(
-            "name",
-            "type",
-            "inherits",
-            "from",
-            "instantiation",
-            "version",
-            "setting_id",
-            "description",
-            "compatible_printers",
-            "compatible_printers_condition",
-            "compatible_prints",
-            "compatible_prints_condition",
-            "filament_id",
-            "print_settings_id",
-            "printer_settings_id",
-            "filament_settings_id",
-        )
-
-    private val MACHINE_HINT_KEYS: Set<String> =
-        setOf("printer_model", "printer_model_id", "printable_area", "nozzle_diameter", "curr_bed_type")
-
-    private val PROCESS_HINT_KEYS: Set<String> =
-        setOf("layer_height", "initial_layer_print_height", "wall_loops", "sparse_infill_density", "sparse_infill_pattern")
-
-    private val FILAMENT_HINT_KEYS: Set<String> =
-        setOf("filament_type", "nozzle_temperature", "nozzle_temperature_initial_layer", "textured_plate_temp", "chamber_temperature")
-
-    private val SUPPORTED_SETTING_KEYS: Set<String> =
-        setOf(
-            "printer_model",
-            "printer_model_id",
-            "nozzle_diameter",
-            "curr_bed_type",
-            "layer_height",
-            "initial_layer_print_height",
-            "line_width",
-            "outer_wall_line_width",
-            "inner_wall_line_width",
-            "top_surface_line_width",
-            "sparse_infill_line_width",
-            "seam_position",
-            "elefant_foot_compensation",
-            "elephant_foot_compensation",
-            "wall_loops",
-            "top_shell_layers",
-            "bottom_shell_layers",
-            "sparse_infill_density",
-            "sparse_infill_pattern",
-            "wall_sequence",
-            "outer_wall_speed",
-            "inner_wall_speed",
-            "sparse_infill_speed",
-            "top_surface_speed",
-            "support_speed",
-            "travel_speed",
-            "initial_layer_speed",
-            "filament_max_volumetric_speed",
-            "default_acceleration",
-            "outer_wall_acceleration",
-            "enable_support",
-            "support_type",
-            "support_on_build_plate_only",
-            "support_threshold_angle",
-            "support_top_z_distance",
-            "support_bottom_z_distance",
-            "support_object_xy_distance",
-            "support_interface_top_layers",
-            "brim_type",
-            "brim_width",
-            "skirt_loops",
-            "skirt_distance",
-            "nozzle_temperature_initial_layer",
-            "nozzle_temperature",
-            "textured_plate_temp_initial_layer",
-            "hot_plate_temp_initial_layer",
-            "eng_plate_temp_initial_layer",
-            "textured_plate_temp",
-            "hot_plate_temp",
-            "eng_plate_temp",
-            "chamber_temperature",
-            "chamber_temperatures",
-            "retraction_length",
-            "retraction_speed",
-            "z_hop",
-            "fan_min_speed",
-            "fan_max_speed",
-            "additional_cooling_fan_speed",
-            "exhaust_fan_speed",
-            "pressure_advance",
-            "enable_prime_tower",
-            "prime_tower_width",
-            "flush_multiplier",
-            "machine_start_gcode",
-            "machine_end_gcode",
-            "filament_type",
-            "filament_colour",
-            "filament_density",
-        )
 
     /**
      * Parses [jsonText], resolves any `"inherits"` parent chain across [library] and built-in
@@ -232,7 +132,7 @@ object OrcaProfileManager {
         val appliedKeys = LinkedHashSet<String>()
         val unsupportedKeys = LinkedHashSet<String>()
         for (key in merged.keys) {
-            if (key !in ENVELOPE_KEYS && key !in SUPPORTED_SETTING_KEYS) {
+            if (key !in OrcaProfileKeys.ENVELOPE_KEYS && key !in OrcaProfileKeys.SUPPORTED_SETTING_KEYS) {
                 unsupportedKeys += key
             }
         }
@@ -277,12 +177,14 @@ object OrcaProfileManager {
         entries["printer_model"] = JsonPrimitive(printer.displayName)
         entries["printer_model_id"] = JsonPrimitive(printer.bambuModelId)
         entries["nozzle_diameter"] = JsonArray(List(nozzleCount) { JsonPrimitive(nozzleText) })
+        entries["nozzle_type"] = JsonPrimitive(if (config.nozzleIsHardened) "hardened_steel" else "stainless_steel")
         entries["curr_bed_type"] = JsonPrimitive(config.plateType.displayName)
         putExportQualityAndStrength(entries, config)
         putExportSpeedSupportAdhesion(entries, config, skirtLoopsForExport)
         putExportFilamentSettings(
             entries,
             config,
+            activeSlot?.pressureAdvanceOverrideK,
             activeFilament.materialFamily,
             activeColor,
             activeFilament.densityGPerCm3,
@@ -306,6 +208,9 @@ object OrcaProfileManager {
         entries["top_surface_line_width"] = JsonPrimitive(XmlSanitizer.formatDecimal(config.topSurfaceLineWidthMm, 2))
         entries["sparse_infill_line_width"] = JsonPrimitive(XmlSanitizer.formatDecimal(config.sparseInfillLineWidthMm, 2))
         entries["seam_position"] = JsonPrimitive(config.seamPosition.name.lowercase(Locale.US))
+        entries["seam_slope_type"] = JsonPrimitive(if (config.seamPosition == SeamPosition.SCARF) "contour" else "none")
+        entries["wall_generator"] = JsonPrimitive(if (config.arachneThinWallsEnabled) "arachne" else "classic")
+        entries["enable_gap_fill"] = JsonPrimitive(if (config.gapFillEnabled) "1" else "0")
         entries["elefant_foot_compensation"] = JsonPrimitive(XmlSanitizer.formatDecimal(config.elephantFootCompMm, 2))
         entries["wall_loops"] = JsonPrimitive(config.wallLoops.toString())
         entries["top_shell_layers"] = JsonPrimitive(config.topShellLayers.toString())
@@ -326,6 +231,11 @@ object OrcaProfileManager {
         entries["inner_wall_speed"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.innerWallSpeedMmPerS, 1))
         entries["sparse_infill_speed"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.sparseInfillSpeedMmPerS, 1))
         entries["top_surface_speed"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.topSurfaceSpeedMmPerS, 1))
+        entries["bridge_flow"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.bridgeFlowRatio, 2))
+        entries["bridge_speed"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.bridgeSpeedMmPerS, 1))
+        val overhangFlag = if (config.overhangSlowdownEnabled) "1" else "0"
+        entries["enable_overhang_speed"] = JsonPrimitive(overhangFlag)
+        entries["slow_down_for_curled_perimeters"] = JsonPrimitive(overhangFlag)
         entries["support_speed"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.supportSpeedMmPerS, 1))
         entries["travel_speed"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.travelSpeedMmPerS, 1))
         entries["initial_layer_speed"] = JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.firstLayerSpeedMmPerS, 1))
@@ -361,6 +271,7 @@ object OrcaProfileManager {
     private fun putExportFilamentSettings(
         entries: MutableMap<String, JsonElement>,
         config: SlicerConfig,
+        activePaOverrideK: Double?,
         materialFamily: String,
         colorHex: String,
         density: Double,
@@ -383,7 +294,9 @@ object OrcaProfileManager {
         entries["fan_max_speed"] = JsonArray(listOf(JsonPrimitive(config.fanMaxPercent.toString())))
         entries["additional_cooling_fan_speed"] = JsonArray(listOf(JsonPrimitive(config.auxFanPercent.toString())))
         entries["exhaust_fan_speed"] = JsonArray(listOf(JsonPrimitive(config.exhaustFanPercent.toString())))
-        entries["pressure_advance"] = JsonArray(listOf(JsonPrimitive(XmlSanitizer.formatCompactDecimal(config.pressureAdvanceK, 4))))
+        val effectivePa = activePaOverrideK ?: config.pressureAdvanceK
+        entries["enable_pressure_advance"] = JsonArray(listOf(JsonPrimitive(if (activePaOverrideK != null) "1" else "0")))
+        entries["pressure_advance"] = JsonArray(listOf(JsonPrimitive(XmlSanitizer.formatCompactDecimal(effectivePa, 4))))
     }
 
     private fun resolveInheritance(
@@ -448,9 +361,9 @@ object OrcaProfileManager {
             "filament" -> OrcaProfileType.FILAMENT
             else ->
                 when {
-                    merged.keys.any { it in MACHINE_HINT_KEYS } -> OrcaProfileType.MACHINE
-                    merged.keys.any { it in PROCESS_HINT_KEYS } -> OrcaProfileType.PROCESS
-                    merged.keys.any { it in FILAMENT_HINT_KEYS } -> OrcaProfileType.FILAMENT
+                    merged.keys.any { it in OrcaProfileKeys.MACHINE_HINT_KEYS } -> OrcaProfileType.MACHINE
+                    merged.keys.any { it in OrcaProfileKeys.PROCESS_HINT_KEYS } -> OrcaProfileType.PROCESS
+                    merged.keys.any { it in OrcaProfileKeys.FILAMENT_HINT_KEYS } -> OrcaProfileType.FILAMENT
                     else -> OrcaProfileType.UNKNOWN
                 }
         }
@@ -484,6 +397,7 @@ object OrcaProfileManager {
             if (matched != null) {
                 state.printer = matched
                 state.printerPresetId = matched.id
+                state.nozzleIsHardened = matched.defaultHardenedNozzle
                 state.hotendMode = if (!matched.isDualNozzle) HotendMode.SINGLE else state.hotendMode
                 appliedKeys += "printer_model_id"
             } else {
@@ -495,10 +409,25 @@ object OrcaProfileManager {
             if (matched != null) {
                 state.printer = matched
                 state.printerPresetId = matched.id
+                state.nozzleIsHardened = matched.defaultHardenedNozzle
                 state.hotendMode = if (!matched.isDualNozzle) HotendMode.SINGLE else state.hotendMode
                 appliedKeys += "printer_model"
             } else {
                 warnings += "Unknown printer_model '$modelNameRaw'; keeping '${state.printer.displayName}'."
+            }
+        }
+        merged["nozzle_type"]?.asUnwrappedString()?.let { rawType ->
+            val normalized = rawType.trim().lowercase(Locale.US).replace('-', '_').replace(' ', '_')
+            when (normalized) {
+                "hardened_steel" -> {
+                    state.nozzleIsHardened = true
+                    appliedKeys += "nozzle_type"
+                }
+                "stainless_steel", "brass" -> {
+                    state.nozzleIsHardened = false
+                    appliedKeys += "nozzle_type"
+                }
+                else -> warnings += "Unsupported nozzle_type '$rawType'; keeping nozzleIsHardened=${state.nozzleIsHardened}."
             }
         }
         merged.readDouble("nozzle_diameter", warnings)?.let { nozzle ->
@@ -558,6 +487,28 @@ object OrcaProfileManager {
                 warnings += "Unsupported seam_position '$raw'; keeping '${state.seamPosition.name}'."
             }
         }
+        merged["seam_slope_type"]?.asUnwrappedString()?.let { raw ->
+            applySeamSlopeType(state, raw, appliedKeys, warnings)
+        }
+        merged["wall_generator"]?.asUnwrappedString()?.let { raw ->
+            when (raw.trim().lowercase(Locale.US)) {
+                "arachne" -> {
+                    state.arachneThinWallsEnabled = true
+                    appliedKeys += "wall_generator"
+                }
+                "classic" -> {
+                    state.arachneThinWallsEnabled = false
+                    appliedKeys += "wall_generator"
+                }
+                else -> warnings += "Unsupported wall_generator '$raw'; keeping arachneThinWallsEnabled=${state.arachneThinWallsEnabled}."
+            }
+        }
+        applyBooleanAliases(
+            merged = merged,
+            keys = listOf("enable_gap_fill", "gap_fill_enabled"),
+            appliedKeys = appliedKeys,
+            warnings = warnings,
+        ) { state.gapFillEnabled = it }
         val elephantKey =
             when {
                 "elefant_foot_compensation" in merged -> "elefant_foot_compensation"
@@ -613,6 +564,16 @@ object OrcaProfileManager {
             appliedKeys,
             warnings,
         ) { state.topSurfaceSpeedMmPerS = it.coerceAtLeast(MIN_SPEED_MM_PER_S) }
+        merged.applyDouble("bridge_flow", appliedKeys, warnings) {
+            state.bridgeFlowRatio = it.coerceIn(MIN_BRIDGE_FLOW_RATIO, MAX_BRIDGE_FLOW_RATIO)
+        }
+        merged.applyDouble("bridge_speed", appliedKeys, warnings) { state.bridgeSpeedMmPerS = it.coerceAtLeast(MIN_SPEED_MM_PER_S) }
+        applyBooleanAliases(
+            merged = merged,
+            keys = listOf("slow_down_for_curled_perimeters", "enable_overhang_speed"),
+            appliedKeys = appliedKeys,
+            warnings = warnings,
+        ) { state.overhangSlowdownEnabled = it }
         merged.applyDouble("support_speed", appliedKeys, warnings) { state.supportSpeedMmPerS = it.coerceAtLeast(MIN_SPEED_MM_PER_S) }
         merged.applyDouble("travel_speed", appliedKeys, warnings) { state.travelSpeedMmPerS = it.coerceAtLeast(MIN_SPEED_MM_PER_S) }
         merged.applyDouble("initial_layer_speed", appliedKeys, warnings) {
@@ -725,7 +686,16 @@ object OrcaProfileManager {
         merged.applyInt("fan_max_speed", appliedKeys, warnings) { state.fanMaxPercent = it.coerceIn(0, MAX_PERCENT) }
         merged.applyInt("additional_cooling_fan_speed", appliedKeys, warnings) { state.auxFanPercent = it.coerceIn(0, MAX_PERCENT) }
         merged.applyInt("exhaust_fan_speed", appliedKeys, warnings) { state.exhaustFanPercent = it.coerceIn(0, MAX_PERCENT) }
+        val enablePa = merged.readBoolean("enable_pressure_advance", warnings)
+        if (enablePa != null) {
+            appliedKeys += "enable_pressure_advance"
+        }
         merged.applyDouble("pressure_advance", appliedKeys, warnings) { state.pressureAdvanceK = it.coerceAtLeast(0.0) }
+        if (enablePa == true) {
+            state.updateActiveSlot { it.copy(pressureAdvanceOverrideK = state.pressureAdvanceK) }
+        } else if (enablePa == false) {
+            state.updateActiveSlot { it.copy(pressureAdvanceOverrideK = null) }
+        }
     }
 
     private fun applyMultiMaterialAndFilamentMetaKeys(
@@ -783,6 +753,37 @@ object OrcaProfileManager {
                 merged.applyInt(key, appliedKeys, warnings, onValue)
                 return
             }
+        }
+    }
+
+    private fun applyBooleanAliases(
+        merged: Map<String, JsonElement>,
+        keys: List<String>,
+        appliedKeys: MutableSet<String>,
+        warnings: MutableList<String>,
+        onValue: (Boolean) -> Unit,
+    ) {
+        for (key in keys) {
+            merged.readBoolean(key, warnings)?.let { value ->
+                onValue(value)
+                appliedKeys += key
+            }
+        }
+    }
+
+    private fun applySeamSlopeType(
+        state: MutableConfigState,
+        raw: String,
+        appliedKeys: MutableSet<String>,
+        warnings: MutableList<String>,
+    ) {
+        when (raw.trim().lowercase(Locale.US)) {
+            "none", "0", "false", "" -> appliedKeys += "seam_slope_type"
+            "contour", "all", "external", "scarf", "1", "true" -> {
+                state.seamPosition = SeamPosition.SCARF
+                appliedKeys += "seam_slope_type"
+            }
+            else -> warnings += "Unsupported seam_slope_type '$raw'; keeping '${state.seamPosition.name}'."
         }
     }
 
@@ -925,170 +926,5 @@ object OrcaProfileManager {
             return null
         }
         return (unwrapped as? JsonPrimitive)?.content
-    }
-
-    private class MutableConfigState(base: SlicerConfig) {
-        var printer: PrinterPreset = base.resolvedPrinter()
-        var printerPresetId: String = base.printerPresetId
-        var nozzleDiameterMm: Double = base.nozzleDiameterMm
-        var hotendMode: HotendMode = base.hotendMode
-        var plateType: PlateType = base.plateType
-        var activeAmsSlot1Based: Int = base.activeAmsSlot1Based
-        var amsSlots: MutableList<AmsSlotConfig> = base.amsSlots.toMutableList()
-        var layerHeightMm: Double = base.layerHeightMm
-        var firstLayerHeightMm: Double = base.firstLayerHeightMm
-        var defaultLineWidthMm: Double = base.defaultLineWidthMm
-        var outerWallLineWidthMm: Double = base.outerWallLineWidthMm
-        var innerWallLineWidthMm: Double = base.innerWallLineWidthMm
-        var topSurfaceLineWidthMm: Double = base.topSurfaceLineWidthMm
-        var sparseInfillLineWidthMm: Double = base.sparseInfillLineWidthMm
-        var seamPosition: SeamPosition = base.seamPosition
-        var elephantFootCompMm: Double = base.elephantFootCompMm
-        var strengthPreset = base.strengthPreset
-        var wallLoops: Int = base.wallLoops
-        var topShellLayers: Int = base.topShellLayers
-        var bottomShellLayers: Int = base.bottomShellLayers
-        var infillDensityPercent: Int = base.infillDensityPercent
-        var infillPattern: InfillPattern = base.infillPattern
-        var wallOrder: WallOrder = base.wallOrder
-        var outerWallSpeedMmPerS: Double = base.outerWallSpeedMmPerS
-        var innerWallSpeedMmPerS: Double = base.innerWallSpeedMmPerS
-        var sparseInfillSpeedMmPerS: Double = base.sparseInfillSpeedMmPerS
-        var topSurfaceSpeedMmPerS: Double = base.topSurfaceSpeedMmPerS
-        var supportSpeedMmPerS: Double = base.supportSpeedMmPerS
-        var travelSpeedMmPerS: Double = base.travelSpeedMmPerS
-        var firstLayerSpeedMmPerS: Double = base.firstLayerSpeedMmPerS
-        var maxVolumetricFlowMm3PerS: Double = base.maxVolumetricFlowMm3PerS
-        var defaultAccelerationMmPerS2: Double = base.defaultAccelerationMmPerS2
-        var outerWallAccelerationMmPerS2: Double = base.outerWallAccelerationMmPerS2
-        var supportMode: SupportMode = base.supportMode
-        var supportBuildPlateOnly: Boolean = base.supportBuildPlateOnly
-        var overhangThresholdDeg: Double = base.overhangThresholdDeg
-        var supportZDistanceMm: Double = base.supportZDistanceMm
-        var supportXySeparationMm: Double = base.supportXySeparationMm
-        var supportInterfaceLayers: Int = base.supportInterfaceLayers
-        var adhesionType: AdhesionType = base.adhesionType
-        var brimWidthMm: Double = base.brimWidthMm
-        var skirtLoops: Int = base.skirtLoops
-        var skirtDistanceMm: Double = base.skirtDistanceMm
-        var nozzleTempFirstLayerC: Int = base.nozzleTempFirstLayerC
-        var nozzleTempOtherLayersC: Int = base.nozzleTempOtherLayersC
-        var bedTempFirstLayerC: Int = base.bedTempFirstLayerC
-        var bedTempOtherLayersC: Int = base.bedTempOtherLayersC
-        var chamberTempC: Int = base.chamberTempC
-        var retractionLengthMm: Double = base.retractionLengthMm
-        var retractionSpeedMmPerS: Double = base.retractionSpeedMmPerS
-        var zHopMm: Double = base.zHopMm
-        var fanMinPercent: Int = base.fanMinPercent
-        var fanMaxPercent: Int = base.fanMaxPercent
-        var auxFanPercent: Int = base.auxFanPercent
-        var exhaustFanPercent: Int = base.exhaustFanPercent
-        var pressureAdvanceK: Double = base.pressureAdvanceK
-        var primeTowerEnabled: Boolean = base.primeTowerEnabled
-        var primeTowerWidthMm: Double = base.primeTowerWidthMm
-        var flushVolumeMultiplier: Double = base.flushVolumeMultiplier
-        var customStartGcode: String = base.customStartGcode
-        var customEndGcode: String = base.customEndGcode
-
-        fun updateActiveSlot(transform: (AmsSlotConfig) -> AmsSlotConfig) {
-            val idx = amsSlots.indexOfFirst { it.slot1Based == activeAmsSlot1Based }
-            if (idx >= 0) {
-                amsSlots[idx] = transform(amsSlots[idx])
-            } else if (amsSlots.isNotEmpty()) {
-                amsSlots[0] = transform(amsSlots[0])
-            }
-        }
-
-        fun toClampedConfig(warnings: MutableList<String>): SlicerConfig {
-            val clampedNozzleFirst = clampTemp(nozzleTempFirstLayerC, printer.maxNozzleTempC, "nozzle_temperature_initial_layer", warnings)
-            val clampedNozzleOther = clampTemp(nozzleTempOtherLayersC, printer.maxNozzleTempC, "nozzle_temperature", warnings)
-            val clampedBedFirst = clampTemp(bedTempFirstLayerC, printer.maxBedTempC, "bed_temp_initial_layer", warnings)
-            val clampedBedOther = clampTemp(bedTempOtherLayersC, printer.maxBedTempC, "bed_temp", warnings)
-            val clampedChamber =
-                if (!printer.hasActiveChamber) {
-                    if (chamberTempC > 0) {
-                        warnings +=
-                            "Active chamber temperature ${chamberTempC}C clamped to 0C: " +
-                            "${printer.displayName} has no active chamber heater."
-                    }
-                    0
-                } else {
-                    clampTemp(chamberTempC, printer.maxChamberTempC, "chamber_temperature", warnings)
-                }
-
-            val resolvedFanMax = maxOf(fanMinPercent, fanMaxPercent)
-            val resolvedFanMin = minOf(fanMinPercent, fanMaxPercent)
-
-            return SlicerConfig(
-                printerPresetId = printerPresetId,
-                nozzleDiameterMm = nozzleDiameterMm,
-                hotendMode = if (!printer.isDualNozzle) HotendMode.SINGLE else hotendMode,
-                plateType = plateType,
-                activeAmsSlot1Based = activeAmsSlot1Based,
-                amsSlots = amsSlots.toList(),
-                layerHeightMm = layerHeightMm,
-                firstLayerHeightMm = firstLayerHeightMm,
-                defaultLineWidthMm = defaultLineWidthMm,
-                outerWallLineWidthMm = outerWallLineWidthMm,
-                innerWallLineWidthMm = innerWallLineWidthMm,
-                topSurfaceLineWidthMm = topSurfaceLineWidthMm,
-                sparseInfillLineWidthMm = sparseInfillLineWidthMm,
-                seamPosition = seamPosition,
-                elephantFootCompMm = elephantFootCompMm,
-                strengthPreset = strengthPreset,
-                wallLoops = wallLoops,
-                topShellLayers = topShellLayers,
-                bottomShellLayers = bottomShellLayers,
-                infillDensityPercent = infillDensityPercent,
-                infillPattern = infillPattern,
-                wallOrder = wallOrder,
-                outerWallSpeedMmPerS = outerWallSpeedMmPerS,
-                innerWallSpeedMmPerS = innerWallSpeedMmPerS,
-                sparseInfillSpeedMmPerS = sparseInfillSpeedMmPerS,
-                topSurfaceSpeedMmPerS = topSurfaceSpeedMmPerS,
-                supportSpeedMmPerS = supportSpeedMmPerS,
-                travelSpeedMmPerS = travelSpeedMmPerS,
-                firstLayerSpeedMmPerS = firstLayerSpeedMmPerS,
-                maxVolumetricFlowMm3PerS = maxVolumetricFlowMm3PerS,
-                defaultAccelerationMmPerS2 = defaultAccelerationMmPerS2,
-                outerWallAccelerationMmPerS2 = outerWallAccelerationMmPerS2,
-                supportMode = supportMode,
-                supportBuildPlateOnly = supportBuildPlateOnly,
-                overhangThresholdDeg = overhangThresholdDeg,
-                supportZDistanceMm = supportZDistanceMm,
-                supportXySeparationMm = supportXySeparationMm,
-                supportInterfaceLayers = supportInterfaceLayers,
-                adhesionType = adhesionType,
-                brimWidthMm = brimWidthMm,
-                skirtLoops = skirtLoops,
-                skirtDistanceMm = skirtDistanceMm,
-                nozzleTempFirstLayerC = clampedNozzleFirst,
-                nozzleTempOtherLayersC = clampedNozzleOther,
-                bedTempFirstLayerC = clampedBedFirst,
-                bedTempOtherLayersC = clampedBedOther,
-                chamberTempC = clampedChamber,
-                retractionLengthMm = retractionLengthMm,
-                retractionSpeedMmPerS = retractionSpeedMmPerS,
-                zHopMm = zHopMm,
-                fanMinPercent = resolvedFanMin,
-                fanMaxPercent = resolvedFanMax,
-                auxFanPercent = auxFanPercent,
-                exhaustFanPercent = exhaustFanPercent,
-                pressureAdvanceK = pressureAdvanceK,
-                primeTowerEnabled = primeTowerEnabled,
-                primeTowerWidthMm = primeTowerWidthMm,
-                flushVolumeMultiplier = flushVolumeMultiplier,
-                customStartGcode = customStartGcode,
-                customEndGcode = customEndGcode,
-            )
-        }
-
-        private fun clampTemp(value: Int, maxAllowed: Int, label: String, warnings: MutableList<String>): Int {
-            val clamped = value.coerceIn(0, maxAllowed)
-            if (clamped != value) {
-                warnings += "$label ${value}C clamped to ${clamped}C for ${printer.displayName}."
-            }
-            return clamped
-        }
     }
 }

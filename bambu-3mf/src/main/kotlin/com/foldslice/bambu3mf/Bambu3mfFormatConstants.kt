@@ -27,4 +27,19 @@ object Bambu3mfFormatConstants {
         "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
     const val REL_TYPE_THUMBNAIL: String =
         "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"
+
+    fun plateGcodeEntryPath(plateIndex1Based: Int): String {
+        require(plateIndex1Based >= 1) { "Plate index must be >= 1, got $plateIndex1Based" }
+        return "Metadata/plate_$plateIndex1Based.gcode"
+    }
+
+    fun plateGcodeMd5EntryPath(plateIndex1Based: Int): String {
+        require(plateIndex1Based >= 1) { "Plate index must be >= 1, got $plateIndex1Based" }
+        return "Metadata/plate_$plateIndex1Based.gcode.md5"
+    }
+
+    fun plateThumbnailEntryPath(plateIndex1Based: Int): String {
+        require(plateIndex1Based >= 1) { "Plate index must be >= 1, got $plateIndex1Based" }
+        return "Metadata/plate_$plateIndex1Based.png"
+    }
 }

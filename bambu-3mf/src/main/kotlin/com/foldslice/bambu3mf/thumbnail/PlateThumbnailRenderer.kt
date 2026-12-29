@@ -4,9 +4,9 @@ import com.foldslice.slicercore.model.AmsSlotConfig
 import com.foldslice.slicercore.model.MoveType
 import com.foldslice.slicercore.model.PlateObject
 import com.foldslice.slicercore.model.PrinterPreset
-import com.foldslice.slicercore.model.SlicedLayer
 import com.foldslice.slicercore.model.SlicedPlate
-import com.foldslice.slicercore.model.ToolpathSegment
+import com.foldslice.slicercore.model.SlicerConfig
+import com.foldslice.slicercore.model.ToolpathBuffer
 import com.foldslice.slicercore.model.Triangle
 import com.foldslice.slicercore.model.Vec3
 import kotlin.math.abs
@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 
 /**
  * Pure-Kotlin orthographic top-down RGBA software rasterizer for Bambu `.gcode.3mf`
- * `Metadata/plate_1.png` thumbnails.
+ * `Metadata/plate_<i>.png` thumbnails.
  *
  * Uses zero `java.awt.*`, `javax.imageio.*`, or `android.graphics.*` dependencies.
  */
@@ -27,6 +27,8 @@ object PlateThumbnailRenderer {
     const val DEFAULT_WIDTH: Int = 512
     const val DEFAULT_HEIGHT: Int = 512
 
+    private const val FLOATS_PER_SEGMENT: Int = 6
+    private const val BYTE_MASK: Int = 0xFF
     private const val PLATE_PADDING_FRACTION: Double = 0.08
     private const val PLATE_CORNER_RADIUS_FRACTION: Double = 0.04
     private const val MINOR_GRID_MM: Double = 10.0
@@ -86,6 +88,20 @@ object PlateThumbnailRenderer {
         return PngEncoder.encodeRgba(width, height, pixels)
     }
 
+    /**
+     * Renders a top-down mesh-fallback thumbnail for an unsliced plate using [printer] and [config].
+     */
+    fun renderPlateThumbnail(
+        printer: PrinterPreset,
+        config: SlicerConfig,
+        objects: List<PlateObject>,
+        width: Int = DEFAULT_WIDTH,
+        height: Int = DEFAULT_HEIGHT,
+    ): ByteArray {
+        val pixels = renderToRgbaPixels(printer, config, objects, width, height)
+        return PngEncoder.encodeRgba(width, height, pixels)
+    }
+
     fun renderToRgbaPixels(
         slicedPlate: SlicedPlate,
         objects: List<PlateObject>,
@@ -101,14 +117,30 @@ object PlateThumbnailRenderer {
 
         drawBuildPlate(canvas, projection, printer)
         val slotColors = buildSlotColorMap(slicedPlate.config.amsSlots)
-        val printableSegments = collectPrintableSegments(slicedPlate.layers)
-
-        if (printableSegments.isNotEmpty()) {
-            drawToolpaths(canvas, projection, printableSegments, slotColors)
-        } else {
+        val drewToolpaths = drawToolpathBuffer(canvas, projection, slicedPlate.toolpathBuffer, slotColors)
+        if (!drewToolpaths) {
             drawObjectsTopDown(canvas, projection, objects, slotColors)
         }
 
+        drawOriginAccent(canvas, projection)
+        return canvas.pixels
+    }
+
+    fun renderToRgbaPixels(
+        printer: PrinterPreset,
+        config: SlicerConfig,
+        objects: List<PlateObject>,
+        width: Int = DEFAULT_WIDTH,
+        height: Int = DEFAULT_HEIGHT,
+    ): IntArray {
+        require(width > 0) { "Thumbnail width must be positive, got $width" }
+        require(height > 0) { "Thumbnail height must be positive, got $height" }
+
+        val canvas = RgbaCanvas(width, height, BG_COLOR)
+        val projection = PlateProjection.create(width, height, printer)
+        drawBuildPlate(canvas, projection, printer)
+        val slotColors = buildSlotColorMap(config.amsSlots)
+        drawObjectsTopDown(canvas, projection, objects, slotColors)
         drawOriginAccent(canvas, projection)
         return canvas.pixels
     }
@@ -121,23 +153,19 @@ object PlateThumbnailRenderer {
         return map
     }
 
-    private fun collectPrintableSegments(layers: List<SlicedLayer>): List<ToolpathSegment> {
-        val orderedLayers = layers.sortedBy { it.index }
-        val result = ArrayList<ToolpathSegment>()
-        for (layer in orderedLayers) {
-            for (seg in layer.segments) {
-                if (seg.isPrintableFinite()) {
-                    result += seg
-                }
-            }
+    private fun isPrintableFinite(buffer: ToolpathBuffer, segIdx: Int): Boolean {
+        val moveType = buffer.moveTypeAt(segIdx)
+        if (moveType == MoveType.TRAVEL) {
+            return false
         }
-        return result
-    }
-
-    private fun ToolpathSegment.isPrintableFinite(): Boolean {
-        val startFinite = startX.isFinite() && startY.isFinite() && startZ.isFinite()
-        val endFinite = endX.isFinite() && endY.isFinite() && endZ.isFinite()
-        return moveType != MoveType.TRAVEL && startFinite && endFinite
+        val base = segIdx * FLOATS_PER_SEGMENT
+        val ep = buffer.endpointsMm
+        return ep[base].isFinite() &&
+            ep[base + 1].isFinite() &&
+            ep[base + 2].isFinite() &&
+            ep[base + 3].isFinite() &&
+            ep[base + 4].isFinite() &&
+            ep[base + 5].isFinite()
     }
 
     private fun drawBuildPlate(canvas: RgbaCanvas, proj: PlateProjection, printer: PrinterPreset) {
@@ -328,41 +356,52 @@ object PlateThumbnailRenderer {
         }
     }
 
-    private fun drawToolpaths(canvas: RgbaCanvas, proj: PlateProjection, segments: List<ToolpathSegment>, slotColors: Map<Int, Int>) {
-        var minZ = Double.POSITIVE_INFINITY
-        var maxZ = Double.NEGATIVE_INFINITY
-        for (seg in segments) {
-            val zMid = 0.5 * (seg.startZ + seg.endZ)
-            if (zMid < minZ) minZ = zMid
-            if (zMid > maxZ) maxZ = zMid
+    private fun drawToolpathBuffer(canvas: RgbaCanvas, proj: PlateProjection, buffer: ToolpathBuffer, slotColors: Map<Int, Int>): Boolean {
+        if (buffer.segmentCount == 0) {
+            return false
         }
-        val zSpan = (maxZ - minZ).coerceAtLeast(Z_EPSILON)
+        val layerCount = if (buffer.layerCount > 0) buffer.layerCount else 1
+        var drewAny = false
+        val ep = buffer.endpointsMm
+        val slots = buffer.amsSlots1Based
 
-        for (seg in segments) {
-            val zMid = 0.5 * (seg.startZ + seg.endZ)
-            val zNorm = if (maxZ - minZ <= Z_EPSILON) 1.0 else ((zMid - minZ) / zSpan).coerceIn(0.0, 1.0)
-            val baseColor = resolveSegmentColor(seg, slotColors)
+        for (layerIdx in 0 until layerCount) {
+            val startSeg = if (buffer.layerCount > 0) buffer.startSegmentForLayer(layerIdx) else 0
+            val endSeg = if (buffer.layerCount > 0) buffer.endSegmentForLayer(layerIdx) else buffer.segmentCount
+            val zNorm = if (layerCount <= 1) 1.0 else (layerIdx.toDouble() / (layerCount - 1).toDouble()).coerceIn(0.0, 1.0)
             val shade = MIN_SHADE + Z_SHADE_SPAN * zNorm
-            val shadedColor = scaleRgb(baseColor, shade)
-            val isThick =
-                seg.moveType == MoveType.OUTER_WALL ||
-                    seg.moveType == MoveType.TOP_BOTTOM_SKIN ||
-                    seg.moveType == MoveType.PRIME_TOWER
 
-            canvas.drawLine(
-                x0 = proj.mmToPxX(seg.startX.toDouble()),
-                y0 = proj.mmToPxY(seg.startY.toDouble()),
-                x1 = proj.mmToPxX(seg.endX.toDouble()),
-                y1 = proj.mmToPxY(seg.endY.toDouble()),
-                color = shadedColor,
-                thick = isThick,
-            )
+            for (segIdx in startSeg until endSeg) {
+                if (!isPrintableFinite(buffer, segIdx)) {
+                    continue
+                }
+                val moveType = buffer.moveTypeAt(segIdx)
+                val base = segIdx * FLOATS_PER_SEGMENT
+                val amsSlot1Based = slots[segIdx].toInt() and BYTE_MASK
+                val baseColor = resolveSegmentColor(moveType, amsSlot1Based, slotColors)
+                val shadedColor = scaleRgb(baseColor, shade)
+                val isThick =
+                    moveType == MoveType.OUTER_WALL ||
+                        moveType == MoveType.TOP_BOTTOM_SKIN ||
+                        moveType == MoveType.PRIME_TOWER
+
+                canvas.drawLine(
+                    x0 = proj.mmToPxX(ep[base].toDouble()),
+                    y0 = proj.mmToPxY(ep[base + 1].toDouble()),
+                    x1 = proj.mmToPxX(ep[base + 3].toDouble()),
+                    y1 = proj.mmToPxY(ep[base + 4].toDouble()),
+                    color = shadedColor,
+                    thick = isThick,
+                )
+                drewAny = true
+            }
         }
+        return drewAny
     }
 
-    private fun resolveSegmentColor(seg: ToolpathSegment, slotColors: Map<Int, Int>): Int {
-        val filamentColor = slotColors[seg.amsSlot1Based] ?: DEFAULT_FILAMENT_COLOR
-        return when (seg.moveType) {
+    private fun resolveSegmentColor(moveType: MoveType, amsSlot1Based: Int, slotColors: Map<Int, Int>): Int {
+        val filamentColor = slotColors[amsSlot1Based] ?: DEFAULT_FILAMENT_COLOR
+        return when (moveType) {
             MoveType.OUTER_WALL -> filamentColor
             MoveType.TOP_BOTTOM_SKIN -> lerpColor(filamentColor, OUTLINE_FALLBACK_COLOR, SKIN_ACCENT_MIX)
             MoveType.INNER_WALL -> scaleRgb(filamentColor, INNER_WALL_SHADE)

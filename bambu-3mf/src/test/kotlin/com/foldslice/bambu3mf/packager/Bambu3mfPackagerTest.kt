@@ -10,11 +10,10 @@ import com.foldslice.slicercore.model.HotendMode
 import com.foldslice.slicercore.model.MoveType
 import com.foldslice.slicercore.model.PlateObject
 import com.foldslice.slicercore.model.PrintSummary
-import com.foldslice.slicercore.model.SlicedLayer
 import com.foldslice.slicercore.model.SlicedPlate
 import com.foldslice.slicercore.model.SlicerConfig
 import com.foldslice.slicercore.model.SupportMode
-import com.foldslice.slicercore.model.ToolpathSegment
+import com.foldslice.slicercore.model.ToolpathBufferAccumulator
 import com.foldslice.slicercore.model.Transform3D
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -23,11 +22,13 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.zip.ZipInputStream
@@ -76,48 +77,164 @@ class Bambu3mfPackagerTest {
                 ),
                 layerCount = 2,
             )
-        val layers =
-            listOf(
-                SlicedLayer(
-                    index = 0,
-                    zHeightMm = 0.2,
-                    layerHeightMm = 0.2,
-                    segments =
-                    listOf(
-                        ToolpathSegment(150f, 150f, 0.2f, 170f, 150f, 0.2f, MoveType.OUTER_WALL, 1.0, 200.0, 1, 0),
-                        ToolpathSegment(170f, 150f, 0.2f, 170f, 170f, 0.2f, MoveType.OUTER_WALL, 1.0, 200.0, 1, 0),
-                    ),
-                ),
-                SlicedLayer(
-                    index = 1,
-                    zHeightMm = 0.4,
-                    layerHeightMm = 0.2,
-                    segments =
-                    listOf(
-                        ToolpathSegment(150f, 170f, 0.4f, 170f, 170f, 0.4f, MoveType.SUPPORT, 0.8, 150.0, 2, 1),
-                    ),
-                ),
-            )
-        val plate =
-            SlicedPlate(
-                plateName = "H2C Dual Test",
-                printerPreset = printer,
-                config = config,
-                layers = layers,
-                gcode = gcode,
-                summary = summary,
-            )
+        val acc = ToolpathBufferAccumulator()
+        acc.addSegment(150f, 150f, 0.2f, 170f, 150f, 0.2f, MoveType.OUTER_WALL, 200f, 1.0f, 1)
+        acc.addSegment(170f, 150f, 0.2f, 170f, 170f, 0.2f, MoveType.OUTER_WALL, 200f, 1.0f, 1)
+        acc.finishLayer()
+        acc.addSegment(150f, 170f, 0.4f, 170f, 170f, 0.4f, MoveType.SUPPORT, 150f, 0.8f, 2)
+        acc.finishLayer()
 
-        val archiveBytes = Bambu3mfPackager.packageToBytes(plate, listOf(cube))
-        val entries = unzipAll(archiveBytes)
+        val gcodeFile = writeTempGcode(gcode)
+        val outFile = File.createTempFile("foldslice_test_", ".gcode.3mf")
+        try {
+            val plate =
+                SlicedPlate(
+                    plateName = "H2C Dual Test",
+                    printerPreset = printer,
+                    config = config,
+                    toolpathBuffer = acc.build(),
+                    layerHeightsMm = floatArrayOf(0.2f, 0.2f),
+                    hasSupports = true,
+                    gcodeFile = gcodeFile,
+                    gcodeMd5Uppercase = Bambu3mfPackager.computeMd5HexUpper(gcode.toByteArray(Charsets.UTF_8)),
+                    summary = summary,
+                )
 
-        verifyRequiredEntriesAndRels(entries)
-        verifyModelXml(entries.getValue(Bambu3mfFormatConstants.MODEL_ENTRY_PATH))
-        verifyGcodeAndMd5(entries, gcode)
-        verifySliceInfoXml(entries.getValue(Bambu3mfFormatConstants.SLICE_INFO_ENTRY_PATH))
-        verifyModelSettingsXml(entries.getValue(Bambu3mfFormatConstants.MODEL_SETTINGS_ENTRY_PATH))
-        verifyProjectSettingsJson(entries.getValue(Bambu3mfFormatConstants.PROJECT_SETTINGS_ENTRY_PATH))
-        verifyThumbnailPng(entries.getValue(Bambu3mfFormatConstants.PLATE_1_THUMBNAIL_ENTRY_PATH))
+            Bambu3mfPackager.packageGcode3mfToFile(plate, listOf(cube), outFile)
+            val entries = unzipAll(outFile.readBytes())
+
+            verifyRequiredEntriesAndRels(entries)
+            verifyModelXml(entries.getValue(Bambu3mfFormatConstants.MODEL_ENTRY_PATH))
+            verifyGcodeAndMd5(entries, gcode)
+            verifySliceInfoXml(entries.getValue(Bambu3mfFormatConstants.SLICE_INFO_ENTRY_PATH))
+            verifyModelSettingsXml(entries.getValue(Bambu3mfFormatConstants.MODEL_SETTINGS_ENTRY_PATH))
+            verifyProjectSettingsJson(entries.getValue(Bambu3mfFormatConstants.PROJECT_SETTINGS_ENTRY_PATH))
+            verifyThumbnailPng(entries.getValue(Bambu3mfFormatConstants.PLATE_1_THUMBNAIL_ENTRY_PATH))
+        } finally {
+            gcodeFile.delete()
+            outFile.delete()
+        }
+    }
+
+    @Test
+    fun failsFastAndDeletesPartialFileWhenGcodeMd5Mismatches() {
+        val printer = BuiltInPrinters.X1C
+        val gcodeFile = writeTempGcode("; original\nG28\n")
+        val outFile = File.createTempFile("foldslice_md5_fail_", ".gcode.3mf")
+        try {
+            val expectedMd5 = Bambu3mfPackager.computeMd5HexUpper(gcodeFile.readBytes())
+            gcodeFile.writeText("; tampered externally\nG28\n", Charsets.UTF_8)
+            val plate =
+                SlicedPlate(
+                    plateName = "Tampered",
+                    printerPreset = printer,
+                    config = SlicerConfig.fromPresets(printer = printer),
+                    toolpathBuffer = ToolpathBufferAccumulator().build(),
+                    layerHeightsMm = FloatArray(0),
+                    hasSupports = false,
+                    gcodeFile = gcodeFile,
+                    gcodeMd5Uppercase = expectedMd5,
+                    summary = PrintSummary(10, 1.0, 0.3, 0.02, 220, 55, 0, emptyList(), 0),
+                )
+
+            assertThrows(IllegalStateException::class.java) {
+                Bambu3mfPackager.packageGcode3mfToFile(plate, emptyList(), outFile, thumbnailWidth = 64, thumbnailHeight = 64)
+            }
+            assertFalse("Partial .gcode.3mf must be deleted on MD5 mismatch", outFile.exists())
+        } finally {
+            gcodeFile.delete()
+            outFile.delete()
+        }
+    }
+
+    @Test
+    fun escapesXmlAndStripsControlCharactersInUntrustedMetadata() {
+        val nastyName = "Bracket <A&B> \"quoted\" 'apos'\r\n\u0000\u0007\u001F"
+        val printer = BuiltInPrinters.X1C
+        val obj =
+            PlateObject(
+                id = "bad-name",
+                name = nastyName,
+                mesh = DemoMeshes.calibrationCube20mm(),
+                transform = printer.defaultSpawnTransform(),
+            )
+        val gcode = "; safe\n"
+        val gcodeFile = writeTempGcode(gcode)
+        try {
+            val plate =
+                SlicedPlate(
+                    plateName = "Plate <1> & \"Test\"\u0001\nEnd",
+                    printerPreset = printer,
+                    config = SlicerConfig.fromPresets(printer = printer),
+                    toolpathBuffer = ToolpathBufferAccumulator().build(),
+                    layerHeightsMm = FloatArray(0),
+                    hasSupports = false,
+                    gcodeFile = gcodeFile,
+                    gcodeMd5Uppercase = Bambu3mfPackager.computeMd5HexUpper(gcode.toByteArray(Charsets.UTF_8)),
+                    summary = PrintSummary(10, 1.0, 0.3, 0.02, 220, 55, 0, emptyList(), 0),
+                )
+
+            val entries = unzipAll(Bambu3mfPackager.packageToBytes(plate, listOf(obj), thumbnailWidth = 64, thumbnailHeight = 64))
+            val modelDoc = parseXml(entries.getValue(Bambu3mfFormatConstants.MODEL_ENTRY_PATH))
+            val modelSettingsDoc = parseXml(entries.getValue(Bambu3mfFormatConstants.MODEL_SETTINGS_ENTRY_PATH))
+            val sliceInfoDoc = parseXml(entries.getValue(Bambu3mfFormatConstants.SLICE_INFO_ENTRY_PATH))
+
+            val parsedObjName = elementList(modelDoc, "object").single().getAttribute("name")
+            assertEquals("Bracket <A&B> \"quoted\" 'apos'", parsedObjName)
+            assertFalse(parsedObjName.any { it.code < 0x20 })
+
+            val parsedMeta = metadataMap(modelSettingsDoc)
+            assertEquals("Plate <1> & \"Test\"End", parsedMeta["plater_name"])
+            assertNotNull(elementList(sliceInfoDoc, "filament").firstOrNull())
+        } finally {
+            gcodeFile.delete()
+        }
+    }
+
+    @Test
+    fun formatsDecimalsWithDotUnderCommaLocale() {
+        val originalLocale = Locale.getDefault()
+        val gcode = "G28\n"
+        val gcodeFile = writeTempGcode(gcode)
+        try {
+            Locale.setDefault(Locale.GERMANY)
+            val printer = BuiltInPrinters.X1C
+            val plate =
+                SlicedPlate(
+                    plateName = "Locale Check",
+                    printerPreset = printer,
+                    config = SlicerConfig.fromPresets(printer = printer),
+                    toolpathBuffer = ToolpathBufferAccumulator().build(),
+                    layerHeightsMm = FloatArray(0),
+                    hasSupports = false,
+                    gcodeFile = gcodeFile,
+                    gcodeMd5Uppercase = Bambu3mfPackager.computeMd5HexUpper(gcode.toByteArray(Charsets.UTF_8)),
+                    summary =
+                    PrintSummary(
+                        estimatedTimeSeconds = 123,
+                        totalFilamentGrams = 9.87,
+                        totalFilamentMeters = 3.21,
+                        totalCostUsd = 0.19,
+                        peakNozzleTempC = 220,
+                        peakBedTempC = 55,
+                        peakChamberTempC = 0,
+                        slotUsages = listOf(FilamentSlotUsage(1, "PLA", "#00AE42", 3.21, 9.87, 0.19)),
+                        layerCount = 0,
+                    ),
+                )
+            val entries = unzipAll(Bambu3mfPackager.packageToBytes(plate, emptyList(), thumbnailWidth = 64, thumbnailHeight = 64))
+            val sliceInfo = String(entries.getValue(Bambu3mfFormatConstants.SLICE_INFO_ENTRY_PATH), Charsets.UTF_8)
+            assertTrue("weight must use dot decimal", sliceInfo.contains("""key="weight" value="9.87""""))
+            assertTrue("used_m must use dot decimal", sliceInfo.contains("""used_m="3.21""""))
+            assertFalse("comma decimals must not appear", sliceInfo.contains("""key="weight" value="9,87""""))
+        } finally {
+            Locale.setDefault(originalLocale)
+            gcodeFile.delete()
+        }
+    }
+
+    private fun writeTempGcode(content: String): File = File.createTempFile("foldslice_unit_", ".gcode").apply {
+        writeText(content, Charsets.UTF_8)
     }
 
     private fun verifyRequiredEntriesAndRels(entries: Map<String, ByteArray>) {
@@ -228,6 +345,8 @@ class Bambu3mfPackagerTest {
         assertEquals("220", firstArrayText(projectJson, "nozzle_temperature_initial_layer"))
         assertEquals("45", firstArrayText(projectJson, "chamber_temperature"))
         assertEquals(4, projectJson["exhaust_fan_speed"]?.jsonArray?.size)
+        assertEquals(4, projectJson[Bambu3mfPackager.FILAMENT_PA_OVERRIDE_KEY]?.jsonArray?.size)
+        assertNotNull(projectJson[Bambu3mfPackager.FOLDSLICE_CONFIG_JSON_KEY])
     }
 
     private fun verifyThumbnailPng(pngBytes: ByteArray) {
@@ -244,77 +363,6 @@ class Bambu3mfPackagerTest {
         ?.get(0)
         ?.jsonPrimitive
         ?.content
-
-    @Test
-    fun escapesXmlAndStripsControlCharactersInUntrustedMetadata() {
-        val nastyName = "Bracket <A&B> \"quoted\" 'apos'\r\n\u0000\u0007\u001F"
-        val printer = BuiltInPrinters.X1C
-        val obj =
-            PlateObject(
-                id = "bad-name",
-                name = nastyName,
-                mesh = DemoMeshes.calibrationCube20mm(),
-                transform = printer.defaultSpawnTransform(),
-            )
-        val plate =
-            SlicedPlate(
-                plateName = "Plate <1> & \"Test\"\u0001\nEnd",
-                printerPreset = printer,
-                config = SlicerConfig.fromPresets(printer = printer),
-                layers = emptyList(),
-                gcode = "; safe\n",
-                summary = PrintSummary(10, 1.0, 0.3, 0.02, 220, 55, 0, emptyList(), 0),
-            )
-
-        val entries = unzipAll(Bambu3mfPackager.packageToBytes(plate, listOf(obj), thumbnailWidth = 64, thumbnailHeight = 64))
-        val modelDoc = parseXml(entries.getValue(Bambu3mfFormatConstants.MODEL_ENTRY_PATH))
-        val modelSettingsDoc = parseXml(entries.getValue(Bambu3mfFormatConstants.MODEL_SETTINGS_ENTRY_PATH))
-        val sliceInfoDoc = parseXml(entries.getValue(Bambu3mfFormatConstants.SLICE_INFO_ENTRY_PATH))
-
-        val parsedObjName = elementList(modelDoc, "object").single().getAttribute("name")
-        assertEquals("Bracket <A&B> \"quoted\" 'apos'", parsedObjName)
-        assertFalse(parsedObjName.any { it.code < 0x20 })
-
-        val parsedMeta = metadataMap(modelSettingsDoc)
-        assertEquals("Plate <1> & \"Test\"End", parsedMeta["plater_name"])
-        assertNotNull(elementList(sliceInfoDoc, "filament").firstOrNull())
-    }
-
-    @Test
-    fun formatsDecimalsWithDotUnderCommaLocale() {
-        val originalLocale = Locale.getDefault()
-        try {
-            Locale.setDefault(Locale.GERMANY)
-            val printer = BuiltInPrinters.X1C
-            val plate =
-                SlicedPlate(
-                    plateName = "Locale Check",
-                    printerPreset = printer,
-                    config = SlicerConfig.fromPresets(printer = printer),
-                    layers = emptyList(),
-                    gcode = "G28\n",
-                    summary =
-                    PrintSummary(
-                        estimatedTimeSeconds = 123,
-                        totalFilamentGrams = 9.87,
-                        totalFilamentMeters = 3.21,
-                        totalCostUsd = 0.19,
-                        peakNozzleTempC = 220,
-                        peakBedTempC = 55,
-                        peakChamberTempC = 0,
-                        slotUsages = listOf(FilamentSlotUsage(1, "PLA", "#00AE42", 3.21, 9.87, 0.19)),
-                        layerCount = 0,
-                    ),
-                )
-            val entries = unzipAll(Bambu3mfPackager.packageToBytes(plate, emptyList(), thumbnailWidth = 64, thumbnailHeight = 64))
-            val sliceInfo = String(entries.getValue(Bambu3mfFormatConstants.SLICE_INFO_ENTRY_PATH), Charsets.UTF_8)
-            assertTrue("weight must use dot decimal", sliceInfo.contains("""key="weight" value="9.87""""))
-            assertTrue("used_m must use dot decimal", sliceInfo.contains("""used_m="3.21""""))
-            assertFalse("comma decimals must not appear", sliceInfo.contains("""key="weight" value="9,87""""))
-        } finally {
-            Locale.setDefault(originalLocale)
-        }
-    }
 
     private fun unzipAll(bytes: ByteArray): Map<String, ByteArray> {
         val map = LinkedHashMap<String, ByteArray>()
