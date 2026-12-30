@@ -1,5 +1,6 @@
 package com.foldslice.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -73,6 +74,9 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private val MIN_TOUCH = 48.dp
+private val APPROVAL_PREVIEW_MAX_HEIGHT = 220.dp
+private val APPROVAL_PREVIEW_PADDING = 10.dp
+internal const val FREECAD_APPROVAL_PREVIEW_MAX_CHARS = 4_000
 private const val STARTER_OPENSCAD =
     "// Parametric Mounting Block\n" +
         "width = 30; // [10:80]\n" +
@@ -181,6 +185,7 @@ fun CadScriptSheet(studio: CadScriptStudioState, actions: CadScriptSheetActions)
     if (showFreeCadApprovalDialog) {
         FreeCadExecutionApprovalDialog(
             companionUrl = studio.savedCompanionUrl,
+            scriptSource = studio.source,
             onDismiss = { showFreeCadApprovalDialog = false },
             onApprove = {
                 showFreeCadApprovalDialog = false
@@ -519,7 +524,8 @@ private fun CompiledResultCard(result: CadCompileResult, onPlaceOnPlate: () -> U
 }
 
 @Composable
-private fun FreeCadExecutionApprovalDialog(companionUrl: String?, onDismiss: () -> Unit, onApprove: () -> Unit) {
+private fun FreeCadExecutionApprovalDialog(companionUrl: String?, scriptSource: String, onDismiss: () -> Unit, onApprove: () -> Unit) {
+    val preview = remember(scriptSource) { formatFreeCadApprovalPreview(scriptSource) }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.Security, contentDescription = null) },
@@ -537,6 +543,34 @@ private fun FreeCadExecutionApprovalDialog(companionUrl: String?, onDismiss: () 
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                     fontWeight = FontWeight.Bold,
                 )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    shape = MaterialTheme.shapes.small,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = APPROVAL_PREVIEW_MAX_HEIGHT),
+                ) {
+                    Column(
+                        modifier =
+                        Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(APPROVAL_PREVIEW_PADDING),
+                    ) {
+                        Text(
+                            text = preview.previewText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        )
+                    }
+                }
+                preview.truncationFooter?.let { footer ->
+                    Text(
+                        text = footer,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         dismissButton = {
@@ -551,6 +585,18 @@ private fun FreeCadExecutionApprovalDialog(companionUrl: String?, onDismiss: () 
         },
     )
 }
+
+internal data class ScriptApprovalPreview(val previewText: String, val truncationFooter: String?)
+
+internal fun formatFreeCadApprovalPreview(source: String, maxChars: Int = FREECAD_APPROVAL_PREVIEW_MAX_CHARS): ScriptApprovalPreview =
+    if (source.length <= maxChars) {
+        ScriptApprovalPreview(previewText = source, truncationFooter = null)
+    } else {
+        ScriptApprovalPreview(
+            previewText = source.take(maxChars),
+            truncationFooter = "Truncated preview — ${source.length} total chars",
+        )
+    }
 
 private fun formatCustomizerNumber(value: Double, step: Double?): String {
     val isIntegerLike = (step == null || kotlin.math.abs(step - step.roundToInt()) < 1e-6) &&

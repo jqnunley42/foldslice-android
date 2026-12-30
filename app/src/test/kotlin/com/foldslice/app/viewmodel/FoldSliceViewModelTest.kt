@@ -476,6 +476,14 @@ class FoldSliceViewModelTest {
         assertEquals(80.0, scaled.scaleYPercent, 1e-4)
         assertEquals(150.0, scaled.scaleZPercent, 1e-4)
 
+        vm.workspaceOps.setSelectedObjectRotationDeg(RotationAxis.Y, 22.5)
+        assertEquals(22.5, vm.uiState.value.selectedObject!!.transform.rotationYDeg, 1e-4)
+        assertEquals(0.0, vm.uiState.value.selectedObject!!.worldBounds().min.z, 1e-4)
+        vm.workspaceOps.undo()
+        assertEquals(0.0, vm.uiState.value.selectedObject!!.transform.rotationYDeg, 1e-4)
+        vm.workspaceOps.redo()
+        assertEquals(22.5, vm.uiState.value.selectedObject!!.transform.rotationYDeg, 1e-4)
+
         vm.workspaceOps.addPlate("Top Lid")
         assertEquals(2, vm.uiState.value.plates.size)
         assertEquals(1, vm.uiState.value.activePlateIndex)

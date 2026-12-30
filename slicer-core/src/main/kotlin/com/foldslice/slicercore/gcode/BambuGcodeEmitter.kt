@@ -50,6 +50,9 @@ private const val PA_CHANGE_EPS: Double = 1e-5
 private const val BYTE_HEX_SHIFT: Int = 4
 private const val LOW_NIBBLE_MASK: Int = 0x0F
 private const val HEX_CHARS: String = "0123456789ABCDEF"
+private const val DUAL_HOTEND_COUNT: Int = 2
+private const val MAX_HOTEND_INDEX: Int = 1
+private const val UNHEATED_HOTEND_TEMP_C: Int = -1
 private val POW10: LongArray = longArrayOf(1L, 10L, 100L, 1_000L, 10_000L, 100_000L)
 
 data class EmittedGcodeResult(val gcode: String, val summary: PrintSummary)
@@ -194,11 +197,11 @@ class StreamingBambuGcodeEmitter(
     private val slotVolumeMm3 = linkedMapOf<Int, Double>()
 
     private var currentSlot: Int = config.activeAmsSlot1Based.coerceAtLeast(1)
-    private var currentHotend: Int = if (printer.isDualNozzle) initialHotendIndex.coerceIn(0, 1) else 0
+    private var currentHotend: Int = if (printer.isDualNozzle) initialHotendIndex.coerceIn(0, MAX_HOTEND_INDEX) else 0
     private var curX: Double = activeBounds.min.x + 2.0
     private var curY: Double = activeBounds.min.y + 2.0
     private var curZ: Double = config.firstLayerHeightMm.coerceAtMost(activeBounds.max.z)
-    private var currentNozzleTempC: Int = nozzleFirst
+    private val hotendTargetTempC: IntArray = IntArray(DUAL_HOTEND_COUNT) { UNHEATED_HOTEND_TEMP_C }
     private var peakNozzleTempC: Int = maxOf(nozzleFirst, nozzleOther)
     private var lastEmittedPaK: Double
     private var currentPartFanPercent: Int = 0
@@ -236,18 +239,18 @@ class StreamingBambuGcodeEmitter(
             val activeFilament = resolveFilamentForSlot(config, currentSlot)
             val targetTemp = resolveSlotNozzleTempC(currentSlot, activeFilament, layer.index)
             lineBuf.append("M104 S").append(targetTemp).append('\n')
-            currentNozzleTempC = targetTemp
+            hotendTargetTempC[currentHotend] = targetTemp
             peakNozzleTempC = maxOf(peakNozzleTempC, targetTemp)
             appendInitialFans(lineBuf)
             currentPartFanPercent = config.fanMaxPercent.coerceIn(0, 100)
             flushLineBuf()
         } else if (layer.index > 1) {
             val tempOverride = config.layerTempOverridesC[layer.index]?.coerceIn(0, printer.maxNozzleTempC)
-            if (tempOverride != null && tempOverride != currentNozzleTempC) {
+            if (tempOverride != null && tempOverride != hotendTargetTempC[currentHotend]) {
                 lineBuf.setLength(0)
                 lineBuf.append("M104 S").append(tempOverride).append('\n')
                 flushLineBuf()
-                currentNozzleTempC = tempOverride
+                hotendTargetTempC[currentHotend] = tempOverride
                 peakNozzleTempC = maxOf(peakNozzleTempC, tempOverride)
             }
         }
@@ -404,7 +407,7 @@ class StreamingBambuGcodeEmitter(
 
     private fun handleToolSelection(seg: ToolpathSegment) {
         val targetSlot = seg.amsSlot1Based.coerceAtLeast(1)
-        val effectiveHotend = if (printer.isDualNozzle) seg.hotendIndex.coerceIn(0, 1) else 0
+        val effectiveHotend = if (printer.isDualNozzle) seg.hotendIndex.coerceIn(0, MAX_HOTEND_INDEX) else 0
         val needsSwitch = seg.isExtrusion && (targetSlot != currentSlot || (printer.isDualNozzle && effectiveHotend != currentHotend))
         if (!needsSwitch) {
             return
@@ -430,10 +433,10 @@ class StreamingBambuGcodeEmitter(
                 .append(" H")
                 .append(effectiveHotend)
                 .append('\n')
-            if (targetTemp != currentNozzleTempC) {
+            if (targetTemp != hotendTargetTempC[effectiveHotend]) {
                 lineBuf.append("M104 S").append(targetTemp).append('\n')
                 lineBuf.append("M109 S").append(targetTemp).append('\n')
-                currentNozzleTempC = targetTemp
+                hotendTargetTempC[effectiveHotend] = targetTemp
                 peakNozzleTempC = maxOf(peakNozzleTempC, targetTemp)
             }
             lineBuf.append("M900 K")
@@ -451,10 +454,10 @@ class StreamingBambuGcodeEmitter(
             lineBuf.append("M620 S").append(newZero).append("A\n")
             lineBuf.append('T').append(newZero).append('\n')
             lineBuf.append("M621 S").append(newZero).append("A\n")
-            if (targetTemp != currentNozzleTempC) {
+            if (targetTemp != hotendTargetTempC[effectiveHotend]) {
                 lineBuf.append("M104 S").append(targetTemp).append('\n')
                 lineBuf.append("M109 S").append(targetTemp).append('\n')
-                currentNozzleTempC = targetTemp
+                hotendTargetTempC[effectiveHotend] = targetTemp
                 peakNozzleTempC = maxOf(peakNozzleTempC, targetTemp)
             }
             lineBuf.append("M900 K")
@@ -646,6 +649,7 @@ class StreamingBambuGcodeEmitter(
 
     private fun appendStartSequence(customStartLines: List<String>) {
         val startSlotZero = currentSlot - 1
+        hotendTargetTempC[currentHotend] = nozzleFirst
         lineBuf.setLength(0)
         lineBuf.append("G90\nM83\n")
         lineBuf.append("M140 S").append(bedFirst).append('\n')

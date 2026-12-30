@@ -172,4 +172,24 @@ class MeshTransformTest {
             assertTrue(abs(ex.message.orEmpty().length) > 0)
         }
     }
+
+    @Test
+    fun `setAxisRotationDeg applies decimal rotation normalizes angles and preserves XY center`() {
+        val cube =
+            PlateObject(
+                id = "rot-cube",
+                name = "Cube",
+                mesh = DemoMeshes.calibrationCube20mm(),
+                transform = Transform3D(translationX = 140.0, translationY = 160.0),
+            )
+        val beforeCenter = cube.worldBounds().center
+        val rotX = MeshTransformOps.dropToBed(MeshTransformOps.setAxisRotationDeg(cube, RotationAxis.X, 37.5))
+        assertEquals(37.5, rotX.transform.rotationXDeg, 1e-6)
+        assertEquals(beforeCenter.x, rotX.worldBounds().center.x, 1e-4)
+        assertEquals(beforeCenter.y, rotX.worldBounds().center.y, 1e-4)
+        assertEquals(0.0, rotX.worldBounds().min.z, 1e-4)
+
+        val rotZ = MeshTransformOps.setAxisRotationDeg(rotX, RotationAxis.Z, 270.0)
+        assertEquals(-90.0, rotZ.transform.rotationZDeg, 1e-6)
+    }
 }

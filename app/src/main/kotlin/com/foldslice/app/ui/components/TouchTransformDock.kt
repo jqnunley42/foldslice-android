@@ -68,6 +68,8 @@ import com.foldslice.app.viewmodel.TransformTool
 import com.foldslice.slicercore.model.PlateObject
 import com.foldslice.slicercore.transform.RotationAxis
 import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private const val DOCK_ALPHA = 0.90f
@@ -80,6 +82,10 @@ private const val MAX_SLIDER_SCALE = 500f
 private const val PERCENT_SCALE_FACTOR = 100.0
 private const val MIN_MM_VALUE = -500.0
 private const val MAX_MM_VALUE = 500.0
+private const val MIN_ROTATION_DEG = -360.0
+private const val MAX_ROTATION_DEG = 360.0
+private const val MIN_BASE_DIMENSION_EPS_MM = 1e-6
+private const val MIN_EDITABLE_DIMENSION_MM = 0.1
 private const val TENTHS_FACTOR = 10.0
 
 private data class DecimalEditRequest(
@@ -97,6 +103,7 @@ data class TransformDockActions(
     val onSetMoveStep: (Double) -> Unit,
     val onNudge: (dx: Double, dy: Double, dz: Double) -> Unit,
     val onRotate90: (RotationAxis, clockwise: Boolean) -> Unit,
+    val onSetRotationDeg: (RotationAxis, Double) -> Unit = { _, _ -> },
     val onScalePercent: (Double) -> Unit,
     val onScaleAxes: (sxPercent: Double, syPercent: Double, szPercent: Double) -> Unit,
     val onSetDragMoveMode: (Boolean) -> Unit,
@@ -116,7 +123,7 @@ data class TransformDockActions(
 /**
  * Full tactile floating Touch Transform Dock for the expanded unfolded 2-pane studio.
  *
- * Exposes >= 48dp touch targets for Undo/Redo, Drag-on-Plate, decimal Move/Scale editors,
+ * Exposes >= 48dp touch targets for Undo/Redo, Drag-on-Plate, decimal Move/Rotate/Scale/Dimension editors,
  * non-uniform X/Y/Z scale, Rotate ±90° X/Y/Z, Lay Flat, Center, Arrange, and AMS/Hotend assignment.
  */
 @Composable
@@ -164,6 +171,8 @@ fun TouchTransformDock(state: FoldSliceUiState, actions: TransformDockActions, m
                         selected = selected,
                         fadeColor = fadeColor,
                         onRotate90 = actions.onRotate90,
+                        onSetRotationDeg = actions.onSetRotationDeg,
+                        onOpenDecimalEdit = { decimalEdit = it },
                     )
                 }
                 TransformTool.LAY_FLAT -> {
@@ -340,7 +349,13 @@ private fun TransformToolBar(state: FoldSliceUiState, fadeColor: Color, actions:
 }
 
 @Composable
-private fun RotateToolControls(selected: PlateObject, fadeColor: Color, onRotate90: (RotationAxis, clockwise: Boolean) -> Unit) {
+private fun RotateToolControls(
+    selected: PlateObject,
+    fadeColor: Color,
+    onRotate90: (RotationAxis, clockwise: Boolean) -> Unit,
+    onSetRotationDeg: (RotationAxis, Double) -> Unit,
+    onOpenDecimalEdit: (DecimalEditRequest) -> Unit,
+) {
     HorizontalEdgeFadeRow(fadeColor = fadeColor, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         RotationAxis.entries.forEach { axis ->
             val deg =
@@ -356,20 +371,22 @@ private fun RotateToolControls(selected: PlateObject, fadeColor: Color, onRotate
                 ) {
                     Text("${axis.name} −90°")
                 }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.heightIn(min = MIN_TOUCH),
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        Text(
-                            text = String.format(Locale.US, "%.1f°", deg),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
+                DecimalReadoutPill(
+                    text = String.format(Locale.US, "%.1f°", deg),
+                    contentDescription = "Edit ${axis.name} rotation in degrees",
+                    onClick = {
+                        onOpenDecimalEdit(
+                            DecimalEditRequest(
+                                title = "Rotation ${axis.name} (°)",
+                                unit = "°",
+                                initialValue = deg,
+                                minValue = MIN_ROTATION_DEG,
+                                maxValue = MAX_ROTATION_DEG,
+                                onConfirm = { targetDeg -> onSetRotationDeg(axis, targetDeg) },
+                            ),
                         )
-                    }
-                }
+                    },
+                )
                 FilledTonalButton(
                     onClick = { onRotate90(axis, false) },
                     modifier = Modifier.heightIn(min = MIN_TOUCH),
@@ -430,9 +447,12 @@ private fun ScaleToolControls(
     val sx = selected.transform.scaleXPercent
     val sy = selected.transform.scaleYPercent
     val sz = selected.transform.scaleZPercent
-    val dimX = selected.mesh.bounds.sizeX * (sx / PERCENT_SCALE_FACTOR)
-    val dimY = selected.mesh.bounds.sizeY * (sy / PERCENT_SCALE_FACTOR)
-    val dimZ = selected.mesh.bounds.sizeZ * (sz / PERCENT_SCALE_FACTOR)
+    val baseSizeX = selected.mesh.bounds.sizeX
+    val baseSizeY = selected.mesh.bounds.sizeY
+    val baseSizeZ = selected.mesh.bounds.sizeZ
+    val dimX = baseSizeX * (sx / PERCENT_SCALE_FACTOR)
+    val dimY = baseSizeY * (sy / PERCENT_SCALE_FACTOR)
+    val dimZ = baseSizeZ * (sz / PERCENT_SCALE_FACTOR)
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         HorizontalEdgeFadeRow(fadeColor = fadeColor) {
@@ -442,11 +462,25 @@ private fun ScaleToolControls(
                 label = { Text(if (isNonUniform) "Non-Uniform XYZ" else "Uniform Scale") },
                 modifier = Modifier.heightIn(min = MIN_TOUCH),
             )
-            Text(
-                text = String.format(Locale.US, "%.1f × %.1f × %.1f mm", dimX, dimY, dimZ),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 4.dp),
+            DimensionMmReadoutPills(
+                baseSizeX = baseSizeX,
+                baseSizeY = baseSizeY,
+                baseSizeZ = baseSizeZ,
+                dimX = dimX,
+                dimY = dimY,
+                dimZ = dimZ,
+                onEditAxisPercent = { axis, targetPercent ->
+                    if (isNonUniform) {
+                        when (axis) {
+                            RotationAxis.X -> onScaleAxes(targetPercent, sy, sz)
+                            RotationAxis.Y -> onScaleAxes(sx, targetPercent, sz)
+                            RotationAxis.Z -> onScaleAxes(sx, sy, targetPercent)
+                        }
+                    } else {
+                        onScaleUniform(targetPercent)
+                    }
+                },
+                onOpenDecimalEdit = onOpenDecimalEdit,
             )
         }
 
@@ -894,6 +928,84 @@ fun CompactTransformQuickBar(state: FoldSliceUiState, actions: TransformDockActi
             onDismiss = { decimalEdit = null },
         )
     }
+}
+
+@Composable
+private fun DimensionMmReadoutPills(
+    baseSizeX: Double,
+    baseSizeY: Double,
+    baseSizeZ: Double,
+    dimX: Double,
+    dimY: Double,
+    dimZ: Double,
+    onEditAxisPercent: (RotationAxis, Double) -> Unit,
+    onOpenDecimalEdit: (DecimalEditRequest) -> Unit,
+) {
+    val axes =
+        listOf(
+            Triple(RotationAxis.X, baseSizeX, dimX),
+            Triple(RotationAxis.Y, baseSizeY, dimY),
+            Triple(RotationAxis.Z, baseSizeZ, dimZ),
+        )
+    axes.forEachIndexed { index, (axis, baseMm, currentMm) ->
+        DecimalReadoutPill(
+            text = String.format(Locale.US, "%s %.1f mm", axis.name, currentMm),
+            contentDescription = "Edit ${axis.name} dimension in millimeters",
+            onClick = {
+                if (baseMm > MIN_BASE_DIMENSION_EPS_MM) {
+                    onOpenDecimalEdit(
+                        buildDimensionEditRequest(
+                            axisLabel = axis.name,
+                            baseDimensionMm = baseMm,
+                            currentDimensionMm = currentMm,
+                            onScaleResolved = { pct -> onEditAxisPercent(axis, pct) },
+                        ),
+                    )
+                }
+            },
+        )
+        if (index < axes.lastIndex) {
+            Text(
+                text = "×",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun buildDimensionEditRequest(
+    axisLabel: String,
+    baseDimensionMm: Double,
+    currentDimensionMm: Double,
+    onScaleResolved: (Double) -> Unit,
+): DecimalEditRequest {
+    val minMm =
+        (floor(baseDimensionMm * (MIN_SLIDER_SCALE.toDouble() / PERCENT_SCALE_FACTOR) * TENTHS_FACTOR) / TENTHS_FACTOR)
+            .coerceAtLeast(MIN_EDITABLE_DIMENSION_MM)
+    val maxMm =
+        (ceil(baseDimensionMm * (MAX_SLIDER_SCALE.toDouble() / PERCENT_SCALE_FACTOR) * TENTHS_FACTOR) / TENTHS_FACTOR)
+            .coerceAtLeast(minMm)
+    return DecimalEditRequest(
+        title = "Size $axisLabel (mm)",
+        unit = "mm",
+        initialValue = currentDimensionMm.coerceIn(minMm, maxMm),
+        minValue = minMm,
+        maxValue = maxMm,
+        onConfirm = { targetMm ->
+            onScaleResolved(scalePercentForTargetDimensionMm(baseDimensionMm, targetMm))
+        },
+    )
+}
+
+internal fun scalePercentForTargetDimensionMm(baseDimensionMm: Double, targetDimensionMm: Double): Double {
+    if (!baseDimensionMm.isFinite() || baseDimensionMm <= MIN_BASE_DIMENSION_EPS_MM || !targetDimensionMm.isFinite()) {
+        return PERCENT_SCALE_FACTOR
+    }
+    return ((targetDimensionMm / baseDimensionMm) * PERCENT_SCALE_FACTOR).coerceIn(
+        MIN_SLIDER_SCALE.toDouble(),
+        MAX_SLIDER_SCALE.toDouble(),
+    )
 }
 
 private const val STEP_EPSILON = 1e-4

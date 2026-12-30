@@ -105,6 +105,96 @@ class FoldSliceV2FeaturesTest {
     }
 
     @Test
+    fun `dual-nozzle H2C shared 250C PETG emits M104 and M109 S250 on first H1 activation`() {
+        val printer = BuiltInPrinters.H2C
+        val cube = DemoMeshes.calibrationCube20mm()
+        val petgSlots =
+            BuiltInFilaments.defaultAmsSlots().map { slot ->
+                when (slot.slot1Based) {
+                    1 -> slot.copy(filamentPresetId = BuiltInFilaments.PETG.id, assignedHotendIndex = 0)
+                    3 -> slot.copy(filamentPresetId = BuiltInFilaments.PETG.id, assignedHotendIndex = 1)
+                    else -> slot
+                }
+            }
+        val leftObj =
+            PlateObject(
+                id = "left_petg",
+                name = "LeftPetg",
+                mesh = cube,
+                transform = Transform3D(translationX = 110.0, translationY = 160.0),
+                amsSlot1Based = 1,
+                hotendIndex = 0,
+            )
+        val rightObj =
+            PlateObject(
+                id = "right_petg",
+                name = "RightPetg",
+                mesh = cube,
+                transform = Transform3D(translationX = 200.0, translationY = 160.0),
+                amsSlot1Based = 3,
+                hotendIndex = 1,
+            )
+        val shared250Overrides = (0..100).associateWith { 250 }
+        val config250 =
+            SlicerConfig
+                .fromPresets(
+                    printer = printer,
+                    filament = BuiltInFilaments.PETG,
+                    hotendMode = HotendMode.DUAL,
+                    layerHeightMm = 0.28,
+                    activeAmsSlot1Based = 1,
+                    amsSlots = petgSlots,
+                ).copy(
+                    nozzleTempFirstLayerC = 250,
+                    nozzleTempOtherLayersC = 250,
+                    layerTempOverridesC = shared250Overrides,
+                )
+
+        val plate250 = engine.slice("DualShared250Petg", listOf(leftObj, rightObj), config250)
+        try {
+            val gcode = plate250.readGcodeUtf8()
+            val firstH1SwitchIdx = gcode.indexOf("T2 H1\n")
+            assertTrue("Expected T2 H1 toolchange in dual-nozzle G-code", firstH1SwitchIdx >= 0)
+            val afterFirstH1 = gcode.substring(firstH1SwitchIdx)
+            assertTrue(
+                "Newly activated cold hotend H1 sharing 250C target must emit M104 S250 + M109 S250 right after T2 H1",
+                afterFirstH1.startsWith("T2 H1\nM104 S250\nM109 S250\n"),
+            )
+        } finally {
+            plate250.deleteGcodeFile()
+        }
+
+        // Also verify stock PETG preset (235C first layer, 240C subsequent layers) across both hotends without overrides.
+        val stockPetgConfig =
+            SlicerConfig.fromPresets(
+                printer = printer,
+                filament = BuiltInFilaments.PETG,
+                hotendMode = HotendMode.DUAL,
+                layerHeightMm = 0.28,
+                activeAmsSlot1Based = 1,
+                amsSlots = petgSlots,
+            )
+        val stockPlate = engine.slice("DualStockPetg", listOf(leftObj, rightObj), stockPetgConfig)
+        try {
+            val gcode = stockPlate.readGcodeUtf8()
+            assertTrue(
+                "Layer 0 H1 activation must heat cold H1 to PETG first-layer 235C",
+                gcode.contains("T2 H1\nM104 S235\nM109 S235\n"),
+            )
+            assertTrue(
+                "Layer 1 start must step currently active H1 up to PETG other-layer 240C",
+                gcode.contains("M140 S70\nM104 S240\n"),
+            )
+            assertTrue(
+                "Layer 1 switch back to H0 (still at 235C) must step H0 up to PETG other-layer 240C",
+                gcode.contains("T0 H0\nM104 S240\nM109 S240\n"),
+            )
+        } finally {
+            stockPlate.deleteGcodeFile()
+        }
+    }
+
+    @Test
     fun `prime tower stays in DUAL overlap zone and emits warning when all candidate positions collide`() {
         val printer = BuiltInPrinters.H2C
         val cube = DemoMeshes.calibrationCube20mm()

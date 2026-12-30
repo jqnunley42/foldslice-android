@@ -18,9 +18,9 @@ android {
                 .toInt()
     }
 
-    androidResources {
-        noCompress += listOf("js", "wasm")
-    }
+    // Library-level androidResources.noCompress is intentionally omitted: AGP does not merge
+    // library noCompress rules into :app, and WebViewOpenScadCompiler streams assets via
+    // AssetManager.open() (not openFd()), keeping openscad.js deflated (~4.5 MB vs 13.9 MB raw).
 
     lint {
         abortOnError = true

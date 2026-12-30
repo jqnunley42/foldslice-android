@@ -11,6 +11,7 @@ import com.foldslice.slicercore.model.SlicedPlate
 import com.foldslice.slicercore.model.SlicerConfig
 import com.foldslice.slicercore.model.SlicerException
 import com.foldslice.slicercore.transform.MeshTransformOps
+import com.foldslice.slicercore.transform.RotationAxis
 import com.foldslice.viewport3d.gl.ToolpathColorMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -140,6 +141,38 @@ class PlateWorkspaceController(
             current.objects.map { obj ->
                 if (obj.id == targetId) {
                     MeshTransformOps.dropToBed(MeshTransformOps.scalePercent(obj, sxPercent = sx, syPercent = sy, szPercent = sz))
+                } else {
+                    obj
+                }
+            }
+        uiState.update { state ->
+            syncActivePlateInState(
+                state = state,
+                objects = updatedObjects,
+                selectedObjectId = targetId,
+                slicedPlate = null,
+                selectedLayerIndex = 0,
+                showToolpathPreview = false,
+            )
+        }
+        if (oldSlice != null) {
+            deleteUnreferencedGcodeFiles(listOf(oldSlice.gcodeFile))
+        }
+        scheduleAutoSave()
+    }
+
+    fun setSelectedObjectRotationDeg(axis: RotationAxis, degrees: Double) {
+        if (!degrees.isFinite()) {
+            return
+        }
+        val current = uiState.value
+        val targetId = current.selectedObjectId ?: return
+        val oldSlice = current.slicedPlate
+        recordUndoBeforeMutation()
+        val updatedObjects =
+            current.objects.map { obj ->
+                if (obj.id == targetId) {
+                    MeshTransformOps.dropToBed(MeshTransformOps.setAxisRotationDeg(obj, axis, degrees))
                 } else {
                     obj
                 }

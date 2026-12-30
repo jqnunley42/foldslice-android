@@ -305,6 +305,7 @@ class MainActivity : ComponentActivity() {
         onObjectDragFinished = viewModel.workspaceOps::onObjectDragFinished,
         onSetNonUniformScaleEnabled = viewModel.workspaceOps::setNonUniformScaleEnabled,
         onScaleAxes = viewModel.workspaceOps::scaleSelectedObjectAxes,
+        onSetRotationDeg = viewModel.workspaceOps::setSelectedObjectRotationDeg,
         onSetNozzleIsHardened = viewModel.configOps::setNozzleIsHardened,
         onSetSlotPaOverride = viewModel.configOps::setSlotPressureAdvanceOverride,
         onSyncAmsFromPrinter = viewModel.configOps::syncAmsFromPrinter,

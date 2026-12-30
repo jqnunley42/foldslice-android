@@ -85,6 +85,28 @@ object MeshTransformOps {
         )
     }
 
+    fun setAxisRotationDeg(obj: PlateObject, axis: RotationAxis, degrees: Double): PlateObject {
+        requireFinite(degrees, "degrees")
+        val normalized = normalizeDeg(degrees)
+        val oldCenter = obj.worldBounds().center
+        val updatedTransform =
+            when (axis) {
+                RotationAxis.X -> obj.transform.copy(rotationXDeg = normalized)
+                RotationAxis.Y -> obj.transform.copy(rotationYDeg = normalized)
+                RotationAxis.Z -> obj.transform.copy(rotationZDeg = normalized)
+            }
+        val rotated = obj.copy(transform = updatedTransform)
+        val newCenter = rotated.worldBounds().center
+        return rotated.copy(
+            transform =
+            rotated.transform.copy(
+                translationX = rotated.transform.translationX + (oldCenter.x - newCenter.x),
+                translationY = rotated.transform.translationY + (oldCenter.y - newCenter.y),
+                translationZ = rotated.transform.translationZ + (oldCenter.z - newCenter.z),
+            ),
+        )
+    }
+
     fun scalePercent(obj: PlateObject, sxPercent: Double, syPercent: Double = sxPercent, szPercent: Double = sxPercent): PlateObject {
         if (!sxPercent.isFinite() || !syPercent.isFinite() || !szPercent.isFinite()) {
             throw SlicerException.InvalidGeometry("Scale percentages must be finite.")

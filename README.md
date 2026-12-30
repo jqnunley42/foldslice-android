@@ -8,22 +8,22 @@
 
 - **Adaptive Pixel 11 Pro Fold Studio**
   - **Cover Screen (`Compact`)**: Top ~55% interactive 3D OpenGL ES 3.0 viewport with a compact non-truncating printer badge, `MoreVert` overflow menu (Overhang Heat-Tint, Reset Camera, CAD Script Studio, Calibration Generator, Project Save/Open `.3mf`, Theme/AMOLED selector), **Plate Switcher**, **HMS Alert Banner**, compact transform bar, and horizontal layer scrubber. The **`StickyActionBar`** (`Slice Plate` / `Preview Layers` / `Export` / `Send`) is hoisted outside the `BottomSheetScaffold` so the primary action is always one tap away regardless of sheet state.
-  - **Unfolded 2-Pane Studio (`Medium` / `Expanded`)**: Left ~62% full-height 3D viewport with floating **Touch Transform Dock** (edge-fade scroll cues, tappable `0.1 mm` / `0.1%` decimal editors, drag-on-plate move, non-uniform XYZ scale, `±90°` X/Y/Z rotation, Undo/Redo), right-edge tactile **Vertical Layer Scrubber** (suppresses discrete tick rendering above 40 layers for smooth scrubbing on tall prints), `Feature` / `Speed` / `Flow` toolpath color modes, and print summary HUD; right ~38% settings panel (`max 460 dp`) with `Simple | Advanced` switch and sticky action bar.
+  - **Unfolded 2-Pane Studio (`Medium` / `Expanded`)**: Left ~62% full-height 3D viewport with floating **Touch Transform Dock** (edge-fade scroll cues, tappable `0.1 mm` position/dimension, `0.1°` rotation, and `0.1%` scale decimal editors, drag-on-plate move, non-uniform XYZ scale, `±90°` X/Y/Z rotation, Undo/Redo), right-edge tactile **Vertical Layer Scrubber** (suppresses discrete tick rendering above 40 layers for smooth scrubbing on tall prints), `Feature` / `Speed` / `Flow` toolpath color modes, and print summary HUD; right ~38% settings panel (`max 460 dp`) with `Simple | Advanced` switch and sticky action bar.
   - **Dynamic Color & AMOLED Pure Black (`#000000`)**: Follows Material You dynamic colors with `System`, `Light`, `Dark`, and true `#000000` `AMOLED Black` mode synced to the 3D viewport. Swatch dots carry explicit outline borders so dark filaments (`PETG-CF`, `PA6-CF`) stay clearly visible on dark/AMOLED surfaces.
   - **Accessible Touch Targets**: All interactive controls meet `≥ 48 dp` minimum touch targets with full `safeDrawingPadding()` and edge-to-edge support.
 
 - **Streaming Zero-OOM Slicing & Slicing Quality (`:slicer-core`, `:viewport-3d`)**
   - **Streaming Architecture**: Streams G-code straight to managed app-private cache files and stores preview geometry in compact primitive **`ToolpathBuffer`** arrays (zero boxed segment/layer heap blowups), sweeping stale `.gcode` and temp `.3mf` files automatically.
   - **Integer-Scaled Offsetting & Per-Island Gyroid**: Robust polygon offsetting and true per-island Gyroid infill clipped cleanly inside each shell contour.
-  - **Bambu H2C / H2D Dual-Nozzle Fidelity**: Strict clamping to `printableWidthMm` (`325 mm` Left / `305 mm` Right on H2C, never rendering out of bounds) and per-object `effectiveBoundsForHotendIndex` checks.
+  - **Bambu H2C / H2D Dual-Nozzle Fidelity**: Strict clamping to `printableWidthMm` (`325 mm` Left / `305 mm` Right on H2C, never rendering out of bounds), per-object `effectiveBoundsForHotendIndex` checks, and independent per-hotend nozzle temperature state tracking (`M104`/`M109` emitted on every newly activated cold hotend even when both nozzles share the same target temperature).
   - **Pro Print Controls**: **Scarf Joint Seam** (`scarfSeamLengthMm`), **Arachne Thin Walls**, **Gap Fill**, **Hardened Nozzle** check (`HARDENED_NOZZLE_REQUIRED` pre-slice warning for abrasive filaments), **Overhang Slowdown**, **Bridge Flow / Speed / Fan** controls, and per-AMS-slot **Pressure Advance (`K`)** overrides.
   - **On-Device Calibration Generators**: Watertight parametric **Pressure Advance Chevron Tower**, **Volumetric Flow Tower**, and **Temperature Tower** (`startTempC` / `endTempC`) generated directly onto a new plate with clamped per-layer overrides.
-  - **Mesh Import & Touch Editing**: Imports `.stl`, `.obj`, and `.3mf` with ZIP-bomb/XXE/path-traversal/triangle-count guards; includes 3 built-in demo meshes, drag-on-plate move, decimal X/Y/Z positioning, uniform and non-uniform XYZ scaling, auto & tap-face **Lay Flat**, **Auto-Arrange**, and 50-step **Undo / Redo**.
+  - **Mesh Import & Touch Editing**: Imports `.stl`, `.obj`, and `.3mf` with ZIP-bomb/XXE/path-traversal/triangle-count guards; includes 3 built-in demo meshes, drag-on-plate move, decimal X/Y/Z positioning, exact `mm` dimension & `%` uniform/non-uniform XYZ scaling, `0.1°` decimal & `±90°` rotation, auto & tap-face **Lay Flat**, **Auto-Arrange**, and 50-step **Undo / Redo**.
 
 - **Gemini Script-to-STL Studio (`:cad-script`)**
   - Share Markdown or code blocks directly into FoldSlice (`ACTION_SEND` **"Build in FoldSlice"**) or open `.scad`, `.py`, and `.fcmacro` / `.FCMacro` files (`ACTION_VIEW`).
-  - **Offline OpenSCAD (`openscad-wasm`)**: Sandboxed local WebView compilation with `OpenScadSecurityValidator`, auto-parsed **OpenSCAD Customizer** controls (sliders, switches, option chips), inline `CadDiagnostic` line/column errors, and 1-tap **"Copy Error for Gemini"** repair prompts.
-  - **Optional Remote FreeCAD Python Companion**: Explicit per-run security approval gate before sending scripts over **HTTPS-only** (`TLSv1.2+`, Bearer token encrypted in `TinkCredentialVault`) to your self-hosted Docker sandbox.
+  - **Offline OpenSCAD (`openscad-wasm`)**: Sandboxed local WebView compilation with `OpenScadSecurityValidator`, auto-parsed **OpenSCAD Customizer** controls (sliders, switches, option chips), inline `CadDiagnostic` line/column errors, and 1-tap **"Copy Error for Gemini"** repair prompts. `assets/openscad/openscad.js` is intentionally stored deflated in the APK (~4.5 MB compressed vs ~13.9 MB raw) and streamed via `AssetManager.open()` to save ~9.4 MB in download size.
+  - **Optional Remote FreeCAD Python Companion**: Explicit per-run security approval modal with an inline scrollable monospace script source preview before sending scripts over **HTTPS-only** (`TLSv1.2+`, Bearer token encrypted in `TinkCredentialVault`) to your self-hosted Docker sandbox.
 
 - **Multi-Plate `.3mf` Project Save/Reopen & Profiles (`:bambu-3mf`)**
   - Streams `.gcode.3mf` exports straight from disk (`packageGcode3mfToFile`) with verified uppercase MD5 digests and pure-Kotlin thumbnails rendered directly from `ToolpathBuffer`.
@@ -112,9 +112,10 @@ Requires **JDK 21** and the **Android SDK** (`compileSdk 36`, `minSdk 31`, `targ
 
 ## Persistent GitHub Actions Release Signing & `v*` Tag Releases
 
-`.github/workflows/build-apk.yml` verifies every push/PR with an ephemeral PKCS12 keystore (scrubbed after build), runs all Lint/Spotless/Detekt/test/16KB gates, and publishes releases on pushes to `main` and `v*` tags:
+`.github/workflows/build-apk.yml` verifies every push/PR with an ephemeral PKCS12 keystore (scrubbed after build), runs all Lint/Spotless/Detekt/test/16KB gates, and publishes releases signed with the persistent RSA-4096 `CN=FoldSlice Release, O=FoldSlice, C=US` key on pushes to `main` and `v*` tags:
 
 - **Fail-Closed `v*` Tag Releases**: Tagged releases (`refs/tags/v*`) **fail closed** if any of the four `SIGNING_*` secrets are missing or incomplete. Partial secret configurations also fail on `main` so upgrades are never silently signed with the wrong key.
+- **APK Signature Scheme v3 on `minSdk = 31`**: Because FoldSlice targets `minSdk = 31` (Android 12+, well above API 28 where APK Signature Scheme v3 was introduced), `apksigner` outputs an APK Signature Scheme **v3** block (`v1=false, v2=false, v3=true`), verified cleanly by `apksigner verify --verbose` on all supported devices including Pixel 11 Pro Fold.
 - **Persistent Secret Setup**:
   1. Generate a persistent release keystore locally (back it up securely; never commit it):
      ```bash
@@ -131,9 +132,9 @@ Requires **JDK 21** and the **Android SDK** (`compileSdk 36`, `minSdk 31`, `targ
      base64 -w 0 foldslice-release.jks > foldslice-release.jks.b64
      # (macOS: base64 -i foldslice-release.jks | tr -d '\n' > foldslice-release.jks.b64)
      ```
-  3. Add all four repository secrets in GitHub → **Settings → Secrets and variables → Actions**:
+  3. Add all four repository secrets in GitHub → **Settings → Secrets and variables → Actions** (already configured in production for `CN=FoldSlice Release`):
      - `SIGNING_KEYSTORE_BASE64`
      - `SIGNING_KEYSTORE_PASSWORD`
      - `SIGNING_KEY_ALIAS`
      - `SIGNING_KEY_PASSWORD`
-  4. Delete the temporary `.b64` file. Releases are re-signed with `apksigner` (V2 + V3 signing), checked with `zipalign -c -P 16 4`, checksummed into `SHA256SUMS.txt`, and published to commit-tagged, version-tagged (`v*`), and rolling `latest` GitHub Releases.
+  4. Delete the temporary `.b64` file. Releases are re-signed with `apksigner` (APK Signature Scheme v3, `v1=false`), checked with `zipalign -c -P 16 4`, checksummed into `SHA256SUMS.txt`, and published to commit-tagged, version-tagged (`v*`), and rolling `latest` (via idempotent `gh release upload --clobber`) GitHub Releases.
