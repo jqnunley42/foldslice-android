@@ -26,26 +26,36 @@ Primary hardware targets:
 | **Phase 4** | New `:cad-script` module — Gemini Script-to-STL Studio: offline sandboxed `WebViewOpenScadCompiler` bundling verified `openscad-wasm@0.0.4` (`assets/openscad/openscad.js`, tarball SHA-1 `5d0725b09148713f8762092cf08fa7ed550f4865`, 13,932,284 bytes raw / 4,493,736 bytes `Defl:N` in APK), `OpenScadCustomizerParser`, `OpenScadSecurityValidator`, `CadMarkdownExtractor`, optional TLS-only `CompanionCadClient` for FreeCAD Python (approval gate + Tink-encrypted bearer token), `ACTION_SEND`/`ACTION_VIEW` intents, `CadScriptSheet` | `:cad-script`, `:app`, `README.md` | `VERIFIED` | `:cad-script:testDebugUnitTest` 25/25 (incl. `OpenScadWasmNodeIntegrationTest` real CSG compile in Node v22); `:cad-script:lintRelease` (`warningsAsErrors = true`) 0 issues; `openscad.js` + `runner.html` bundled in release APK |
 | **Phase 5** | Multi-plate workspace (`WorkspaceRepository` atomic manifest + binary STL cache, `PlateSwitcherBar`), SSDP LAN auto-discovery (`2021`/`1990`), HMS plain-English decoder + `lights_report` telemetry + `LAN_DEVELOPER`-gated Pause/Resume/Stop/Chamber Light controls, Glance expanded HMS alert row, viewport Speed & Volumetric Flow thermal heatmaps + `Z=0` raycast drag-to-move, parametric Calibration Generators (`PRESSURE_ADVANCE`, `VOLUMETRIC_FLOW`, `TEMPERATURE_TOWER`) | `:bambu-lan`, `:viewport-3d`, `:slicer-core`, `:app` | `VERIFIED` | `BambuSsdpAndHmsTest` (5 tests) + `RaycasterTest` (9 tests) + `ToolpathBufferBuilderTest` (9 tests) + `WorkspaceRepositoryTest` (2 tests) green |
 | **Phase 6** | Multi-plate `.gcode.3mf` project save/reopen (`Bambu3mfProjectReader` XXE/ZipSlip/ZIP-bomb hardened SAX parser, lossless `foldslice_config_json` + Orca fallback), `warningsAsErrors = true` enforced across `:app`, `:viewport-3d`, and `:cad-script` (`0` warnings), 8-printer / 12-mode golden `.gcode.3mf` suite, 51,200-triangle benchmark gate | `:bambu-3mf`, `:slicer-core`, `:viewport-3d`, `:cad-script`, `:app` | `VERIFIED` | `Bambu3mfProjectRoundTripTest` (3 tests) + `GoldenAllPrinters3mfTest` + `FoldSliceBenchmarkTest` green; `lintDebug`/`lintRelease` 0 errors, 0 warnings across all 3 Android modules |
+| **Phase 7** | Independent Staff-Engineer Audit & Remediation (`@staff-auditor-v2` / `@remediator-v2` / `@release-gate-v2`) across Phases 1–6, release DEX bytecode check, live CI & persistent-signed GitHub Release verification | All 6 modules, CI, `README.md` | `VERIFIED` | Re-audit on `9ff03cd`: **0 open findings** (5/5 from `#60` — 1 MEDIUM, 4 LOW — closed/documented: per-hotend `IntArray(2)` temp tracking + shared-`250 °C` PETG regression test, dead library `noCompress` removed, tappable `0.1°` rotation & `0.1 mm` dimension editors, bounded `4,000`-char FreeCAD approval source preview, `README.md` v3 signing + `openscad.js` deflation docs); CI run `52681348072` green (`verify-and-build` `5m18s`, `publish-release` `34s`) |
 
-### Wave D Canonical Verification Snapshot (Phases 1–6)
+### Final Canonical Verification Snapshot (Phases 1–7, `9ff03cd`)
 
 - **Spotless (`spotlessCheck`)**: PASS (root + all 6 modules)
 - **Detekt (`detekt`)**: 0 findings (all 6 modules)
 - **Android Lint (`warningsAsErrors = true`)**: `:app:lintDebug`, `:app:lintRelease`, `:viewport-3d:lintRelease`, `:cad-script:lintRelease` — `No issues found.` (0 errors, 0 warnings)
-- **Unit Tests**: **173/173 passed (0 failed, 0 errors, 0 skipped)** across 31 suites:
-  - `:slicer-core`: 40 tests (7 suites)
+- **Unit Tests**: **177/177 passed (0 failed, 0 errors, 0 skipped)** across 31 suites:
+  - `:slicer-core`: 42 tests (7 suites)
   - `:bambu-3mf`: 22 tests (5 suites)
   - `:bambu-lan`: 15 tests (2 suites)
   - `:viewport-3d`: 26 tests (3 suites)
   - `:cad-script`: 25 tests (6 suites)
-  - `:app`: 45 tests (8 suites)
-- **Release Packaging & 16KB Alignment**: R8 release APK assembled (`app-release-unsigned.apk`, `12M`, bundles `assets/openscad/openscad.js` & `runner.html`); `verify16KbPageAlignment` PASSED (4 uncompressed 16KB-aligned ELF64 `.so` libraries: `arm64-v8a=2, x86_64=2`); `zipalign -c -P 16 4` OK
+  - `:app`: 47 tests (8 suites)
+- **Release DEX Bytecode (`app-release-unsigned.apk`)**: `Log.v=0, Log.d=0, Log.i=0` (`Log.w=62, Log.e=29`); zero `java.awt`/`javax.imageio`/`javax.xml.stream`/`security-crypto`/`paho`; `FoldSliceCadBridge` (all 4 `@JavascriptInterface` methods: `onReady`, `onSuccess`, `onError`, `onOutputLimitExceeded`), `RefreshPrinterTelemetryAction`, and `PrinterStatusRefreshWorker` retained
+- **Release Packaging, 16KB Alignment & Persistent Signing**:
+  - `app-release-unsigned.apk`: `12,261,733` bytes (`12M`), bundles `assets/openscad/openscad.js` (`13,932,284` B raw / `4,493,736` B `Defl:N`) & `runner.html`
+  - `verify16KbPageAlignment` & `zipalign -c -P 16 4`: PASSED (`4/4` uncompressed 16KB-aligned ELF64 `.so` libraries: `arm64-v8a=2, x86_64=2`)
+  - CI run `52681348072`: `latest` & `build-9ff03cd` verified via `apksigner verify --verbose --print-certs` — `Verifies`, `v1=false, v2=false, v3=true`, RSA-4096 `CN=FoldSlice Release, O=FoldSlice, C=US` (cert SHA-256 `3be4e7bffbe416496be32dcb91410f062baf9f037da6c8d395af95b4f374357e`, APK SHA-256 `d7e1f9b00d1c274c982bdfabc2562b15c898fc102cfe91c72f1231a97095baa4`)
 - **Zero-Shortcut & Secret Hygiene Scan**: Clean (zero `TODO:`/`FIXME:`/`STOPSHIP:`, `@Suppress`, `tools:ignore`, `abortOnError = false`, empty `catch`, `java.awt.*`, `javax.imageio.*`, `javax.xml.stream.*`, `security-crypto`, `org.eclipse.paho`, `; HOTEND_SELECT`, `SDF_MAX_GRID_DIM`, `setForeground` calls, or `ByteArrayInputStream` in `app/src/main/`); zero secrets/keystores/APKs in repo; `.github/workflows/build-apk.yml` YAML valid
+
+### Remaining Physical-Hardware Smoke Tests (Operator)
+
+- Conscrypt FTPS TLS session reuse (`port 990`) against a physical **Bambu Lab H2C** printer
+- **Gemini share-sheet (`ACTION_SEND`)** Script-to-STL round-trip on a physical **Google Pixel 11 Pro Fold**
 
 ## Current Checkpoint & Next Step
 
-- **Last Verified Milestone**: `M6 + v2 Upgrade (Phases 1–6)` (`173/173` unit tests passing, `warningsAsErrors = true` 0 warnings, 16KB aligned, persistent `SIGNING_*` secrets configured)
-- **Next Step**: `Phase 7 Independent Staff-Engineer Audit (staff-auditor-v2)`
+- **Last Verified Milestone**: `Phases 1–7 VERIFIED (0 open findings)` (`9ff03cd`, `177/177` unit tests passing, `warningsAsErrors = true` 0 warnings, 16KB aligned, CI run `52681348072` green, persistent RSA-4096 signing verified)
+- **Next Step**: `Complete — ready for device install, physical-hardware smoke tests, and optional tagged v* release`
 
 ## Canonical Verification Gate
 
